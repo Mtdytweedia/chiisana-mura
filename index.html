@@ -356,7 +356,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "3.1"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "3.2"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -481,7 +481,9 @@ function newState() {
               villageName: "",
               monument: 0,
               daily: { last: "", streak: 0 },
-              goods: { bread: 0, tools: 0, cloth: 0 } }; // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              goods: { bread: 0, tools: 0, cloth: 0 },
+              souvenirs: {},      // 行事の記念品（転生しても残る）
+              holidayGifts: {} }; // 受け取った行事のおくりもの（例："2026-xmas"） // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -583,6 +585,7 @@ function globalMult() {
   m *= Math.pow(MONUMENT_MULT, state.monument); // 記念碑1段階につき 1.5倍
   m *= 1 + LEGACY_BONUS * state.legacy.points; // 伝承ポイント1につき +10%
   m *= 1 + TREASURE_BONUS * Object.keys(state.treasures).length; // 宝物1つにつき +3%
+  m *= 1 + SOUVENIR_BONUS * souvenirCount();                     // 記念品1つにつき +2%
   if (boostActive()) m *= state.boost.mult; // イベント「豊作の祭り」中
   return m;
 }
@@ -609,6 +612,8 @@ function tapAmount() {
   });
   if (hasPerk(2)) m *= 3; // 旅の記憶「器用な手」
   m *= breadMult();       // 特産品「パン」
+  const hol = currentHoliday();
+  if (hol && hol.tap) m *= hol.tap; // こどもの日はタップ ×3
   return m * globalMult();
 }
 
@@ -720,6 +725,15 @@ function secToNextWeather() {
   const span = WEATHER_MIN * 60000;
   return (span - (nowTime() % span)) / 1000;
 }
+let lastHolidayKey;
+function checkHoliday() {
+  const h = currentHoliday();
+  const key = h ? h.key : null;
+  if (lastHolidayKey !== undefined && key !== lastHolidayKey && h) {
+    addLog("🎊 " + h.name + "の期間が始まった！（" + h.text + "）");
+  }
+  lastHolidayKey = key;
+}
 let lastWeatherKey = null;
 function checkWeather() {
   const w = currentWeather();
@@ -779,6 +793,80 @@ function renderGoods() {
   }).join("") + '<div class="ach">特産品は、ためるほど効果が上がります（2倍ためるごとに一段上がる）。工房は材料が足りないと止まります</div>';
 }
 
+
+// =====================================================================
+//  暦の行事（期間限定のお祭り）
+//  スマホの日付が行事の期間に入ると、ボーナスがつきます。
+//  期間中に1回だけ「行事のおくりもの」を受け取れ、記念品がもらえます。
+//  記念品は1つにつき全体の生産 +2%（旅立っても消えない）。
+//  from / to は [月, 日]。年をまたぐ行事はないように分けて書きます。
+// =====================================================================
+const SOUVENIR_BONUS = 0.02;
+const HOLIDAYS = [
+  { key: "toji",      name: "🍊 冬至",       from: [12, 21], to: [12, 22], mult: { food: 1.5, knowledge: 1.3 }, text: "食料 ×1.5・知識 ×1.3",
+    souvenir: "🍊 ゆず湯のゆず", talk: ["お風呂屋", "今日はゆず湯だよ。あったまっていきな！"] },
+  { key: "xmas",      name: "🎄 クリスマス", from: [12, 24], to: [12, 25], mult: { all: 1.5 },                 text: "すべて ×1.5",
+    souvenir: "🎁 サンタの忘れ物", talk: ["子ども", "広場の大きなツリー、見た？てっぺんに星があるんだよ！"] },
+  { key: "omisoka",   name: "🔔 大みそか",   from: [12, 31], to: [12, 31], mult: { knowledge: 2, gold: 1.5 },   text: "知識 ×2・金貨 ×1.5",
+    souvenir: "🔔 除夜の鐘のかけら", talk: ["司祭", "今年もいろいろあったねえ。鐘を百八つ鳴らそう。"] },
+  { key: "shogatsu",  name: "🎍 お正月",     from: [1, 1],   to: [1, 3],   mult: { all: 2 },                   text: "すべて ×2",
+    souvenir: "🎍 門松", talk: ["村長", "あけましておめでとう！今年もいい村にしよう。"] },
+  { key: "setsubun",  name: "👹 節分",       from: [2, 3],   to: [2, 3],   mult: { stone: 2, food: 1.3 },      text: "石 ×2・食料 ×1.3",
+    souvenir: "🫘 福豆", talk: ["子ども", "鬼は外！福は内！"] },
+  { key: "valentine", name: "🍫 バレンタイン", from: [2, 14], to: [2, 14], mult: { food: 1.5, gold: 1.5 },   text: "食料 ×1.5・金貨 ×1.5",
+    souvenir: "🍫 手作りチョコ", talk: ["パン屋", "今日はチョコのパンを焼いてみたよ。"] },
+  { key: "hina",      name: "🎎 ひな祭り",   from: [3, 3],   to: [3, 3],   mult: { knowledge: 1.5, food: 1.3 }, text: "知識 ×1.5・食料 ×1.3",
+    souvenir: "🎎 ひな人形", talk: ["おばあさん", "今年もひな人形をかざったよ。"] },
+  { key: "hanami",    name: "🌸 お花見",     from: [4, 1],   to: [4, 7],   mult: { all: 1.3 },                 text: "すべて ×1.3",
+    souvenir: "🌸 桜の押し花", talk: ["吟遊詩人", "桜の下で一曲どうだい。"] },
+  { key: "kodomo",    name: "🎏 こどもの日", from: [5, 5],   to: [5, 5],   mult: { wood: 2 },                  text: "木 ×2（タップも ×3）", tap: 3,
+    souvenir: "🎏 こいのぼり", talk: ["子ども", "こいのぼり、村で一番高く上げたんだ！"] },
+  { key: "tanabata",  name: "🎋 七夕",       from: [7, 7],   to: [7, 7],   mult: { knowledge: 2 },             text: "知識 ×2",
+    souvenir: "🎋 願いの短冊", talk: ["学者", "今夜は天の川がよく見える。"] },
+  { key: "natsumatsuri", name: "🏮 夏祭り",  from: [8, 13],  to: [8, 16],  mult: { all: 1.3 },                 text: "すべて ×1.3",
+    souvenir: "🏮 ちょうちん", talk: ["旅人", "夏祭りか！屋台をひやかしていこう。"] },
+  { key: "tsukimi",   name: "🎑 お月見",     from: [9, 15],  to: [9, 17],  mult: { food: 1.5, knowledge: 1.5 }, text: "食料 ×1.5・知識 ×1.5",
+    souvenir: "🎑 月見だんご", talk: ["農家", "今年の月はまんまるだ。"] },
+  { key: "halloween", name: "🎃 ハロウィン", from: [10, 31], to: [10, 31], mult: { gold: 2 },                  text: "金貨 ×2",
+    souvenir: "🎃 かぼちゃのランタン", talk: ["猫", "にゃあ（今夜はおばけが出るらしい）。"] },
+];
+// その時刻の行事（なければ null）
+function holidayAt(t) {
+  const d = new Date(t);
+  const md = (d.getMonth() + 1) * 100 + d.getDate(); // 12月24日 → 1224
+  return HOLIDAYS.find(h => md >= h.from[0] * 100 + h.from[1] && md <= h.to[0] * 100 + h.to[1]) || null;
+}
+function currentHoliday() { return holidayAt(nowTime()); }
+function holidayMult(key) {
+  const h = currentHoliday();
+  if (!h) return 1;
+  return (h.mult[key] ?? 1) * (h.mult.all ?? 1);
+}
+function souvenirCount() { return Object.keys(state.souvenirs || {}).length; }
+
+// 行事のおくりもの：その年のその行事で1回だけ
+function holidayGiftKey(h) { return new Date(Date.now()).getFullYear() + "-" + h.key; }
+function holidayGiftReady() {
+  const h = holidayAt(Date.now());
+  return h && !state.holidayGifts[holidayGiftKey(h)];
+}
+function claimHolidayGift() {
+  const h = holidayAt(Date.now());
+  if (!h || state.holidayGifts[holidayGiftKey(h)]) return;
+  state.holidayGifts[holidayGiftKey(h)] = true;
+  const loot = lootFor(1);
+  for (const k in loot) { state.res[k] += loot[k]; earn(k, loot[k]); }
+  let msg = h.name + "のおくりもの：" + Object.keys(loot).map(k =>
+    RESOURCES.find(r => r.key === k).name + " +" + fmt(loot[k])).join("、");
+  if (!state.souvenirs[h.key]) {
+    state.souvenirs[h.key] = true;
+    msg += "　記念品「" + h.souvenir + "」をもらった！（生産 +2%）";
+  }
+  addLog("🎊 " + msg);
+  showBanner(h.name + "のおくりもの");
+  vibrate([30, 40, 60]);
+}
+
 // 1秒あたりの資源の増え方をまとめて計算
 function ratesPerSec() {
   const rates = {};
@@ -790,7 +878,7 @@ function ratesPerSec() {
     for (const k in b.produce) {
       const amount = b.produce[k] * n;
       // 増える量には倍率をかけ、減る量（市場の食料消費）にはかけない
-      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g * seasonMult(k) * jobMult(k) * landMult(k) * weatherMult(k) : amount;
+      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g * seasonMult(k) * jobMult(k) * landMult(k) * weatherMult(k) * holidayMult(k) : amount;
     }
   });
   return rates;
@@ -823,7 +911,7 @@ function advance(sec) {
       // 市場の分だけ差し引いて計算し直す
       const mk = BUILDINGS.find(b => b.key === "market");
       const full = (mk.produce[k] || 0) * state.built.market *
-        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() * seasonMult(k) * jobMult(k) * landMult(k) * weatherMult(k) : 1);
+        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() * seasonMult(k) * jobMult(k) * landMult(k) * weatherMult(k) * holidayMult(k) : 1);
       r = r - full + full * marketRatio;
     }
     const before = state.res[k];
@@ -1144,6 +1232,7 @@ const ACHIEVEMENTS = [
   { key: "daily7",    name: "毎日のごあいさつ", desc: "おくりものを7日続けて受け取る", check: () => state.daily.streak >= 7 },
   { key: "bread1k",   name: "パンの香る村",   desc: "パンを1,000ためる",         check: () => state.goods.bread >= 1000 },
   { key: "allgoods",  name: "特産品の村",     desc: "パン・道具・布をそれぞれ100ためる", check: () => GOODS.every(g => state.goods[g.key] >= 100) },
+  { key: "souvenir3", name: "行事好き",       desc: "行事の記念品を3つ集める",   check: () => souvenirCount() >= 3 },
   { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
 ];
 
@@ -1215,6 +1304,7 @@ function journey(landKey) {
   // 残すものを取っておく
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
+    souvenirs: state.souvenirs, holidayGifts: state.holidayGifts,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -1301,7 +1391,9 @@ let nextChatterAt = Date.now() + 30000 / SPEED;
 function updateChatter() {
   if (Date.now() < nextChatterAt) return;
   nextChatterAt = Date.now() + CHATTER_INTERVAL_SEC * (0.7 + Math.random() * 0.6) * 1000 / SPEED;
-  const [who, text] = CHATTER[Math.floor(Math.random() * CHATTER.length)];
+  const hol = currentHoliday();
+  const pool = hol ? CHATTER.concat([hol.talk, hol.talk, hol.talk]) : CHATTER; // 行事中は行事の話題が多め
+  const [who, text] = pool[Math.floor(Math.random() * pool.length)];
   const line = text.replace("{rank}", RANKS[state.rankIndex].name).replace("{house}", state.built.house);
   addLog("💬 " + who + "「" + line + "」");
 }
@@ -1894,6 +1986,7 @@ function renderStats() {
     ["遠征", (st.expeditions || 0) + "回"],
     ["旅立ち", state.legacy.journeys + "回"],
     ["宝物", Object.keys(state.treasures).length + " / " + TREASURES.length],
+    ["行事の記念品", souvenirCount() + " / " + HOLIDAYS.length + "（" + (Object.keys(state.souvenirs).map(k => HOLIDAYS.find(h => h.key === k).souvenir).join(" ") || "まだない") + "）"],
     ["実績", achievementCount() + " / " + ACHIEVEMENTS.length],
     ["最も長い留守", timeText(st.longestAwaySec || 0)],
   ];
@@ -1934,11 +2027,14 @@ function claimDaily() {
   vibrate([30, 40, 60]);
 }
 function renderDaily() {
-  htmlOf("daily").value = dailyReady()
+  const h = holidayAt(Date.now());
+  htmlOf("daily").value = (dailyReady()
     ? `<button id="dailyBtn" class="journey">🎁 今日のおくりものを受け取る（連続${nextStreak()}日目）</button>`
-    : "";
+    : "") + (holidayGiftReady()
+    ? `<button id="holidayBtn" class="journey">🎊 ${h.name}のおくりものを受け取る</button>` : "");
 }
 document.getElementById("daily").addEventListener("click", e => {
+  if (e.target.closest("#holidayBtn")) { claimHolidayGift(); checkNewThings(); render(); save(); return; }
   if (!e.target.closest("#dailyBtn")) return;
   claimDaily();
   checkNewThings(); render(); save();
@@ -2126,6 +2222,7 @@ function render() {
   document.getElementById("rank").innerHTML =
     "村の格：" + RANKS[state.rankIndex].name + "（建物 " + total + "）" +
     `<br><span class="season">${(LANDS.find(l => l.key === state.land) || LANDS[0]).name}・${currentSeason().name}（${currentSeason().text}）次の季節まで ${timeText(secToNextSeason())}</span>` +
+    (currentHoliday() ? `<br><span class="boost">${currentHoliday().name}の期間！（${currentHoliday().text}）</span>` : "") +
     `<br><span class="season">${currentWeather().name}（${currentWeather().text}）あと ${timeText(secToNextWeather())}</span>` +
     (boostActive() ? `　<span class="boost">🎆 祭り ×${state.boost.mult} 残り${Math.ceil((state.boost.until - Date.now()) / 1000)}秒</span>` : "");
   renderEvent();
@@ -2327,6 +2424,8 @@ function load() {
     s.monument = saved.monument || 0;
     if (saved.daily) s.daily = saved.daily;
     Object.assign(s.goods, saved.goods);
+    Object.assign(s.souvenirs, saved.souvenirs);
+    Object.assign(s.holidayGifts, saved.holidayGifts);
     s.nextRequestAt = saved.nextRequestAt || 0;
     // 万が一、数字が壊れていた（NaN や 無限大、保存で null になったもの）ら 0 に直す
     const fix = obj => { for (const k in obj) if (typeof obj[k] !== "number" || !isFinite(obj[k])) obj[k] = 0; };
@@ -2394,6 +2493,7 @@ setInterval(() => {
   updateRequests();
   checkSeason();
   checkWeather();
+  checkHoliday();
   checkNewThings();
   render();
 }, 200);
