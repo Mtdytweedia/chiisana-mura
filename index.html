@@ -59,6 +59,9 @@
   .buy-mode { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px; }
   .buy-mode button { text-align: center; padding: 6px; font-size: 13px; background: #e8e0cf; margin: 0; }
   .buy-mode button.active { background: #6b8e4e; color: #fff; font-weight: bold; }
+  .legacy { background: #fff; border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+  button.journey { margin: 8px 0; text-align: center; font-weight: bold; color: #fff;
+                   background: linear-gradient(90deg, #5b8fb9, #b07cc6); }
   #achBox { background: #fff; border-radius: 10px; padding: 10px 12px; }
   #achBox summary { font-weight: bold; cursor: pointer; }
   .ach { font-size: 12px; color: #a08f74; margin: 4px 0; }
@@ -172,6 +175,9 @@
   <div id="upgrades"></div>
   <div id="upgradePreview"></div>
 
+  <h2>旅立ち（転生）</h2>
+  <div id="legacy" class="legacy"></div>
+
   <h2>実績</h2>
   <!-- details は、タップで開いたり閉じたりできる入れ物です -->
   <details id="achBox">
@@ -203,7 +209,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "1.6"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "1.7"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -305,7 +311,8 @@ function newState() {
               boost: { until: 0, mult: 1 },
               // 統計（転生しても消えない） earned=これまでの合計、runEarned=今の村での合計
               stats: { taps: 0, events: 0, earned: {}, runEarned: {}, longestAwaySec: 0 },
-              achievements: {} };  // 達成した実績（転生しても消えない）
+              achievements: {},   // 達成した実績（転生しても消えない）
+              legacy: { points: 0, journeys: 0 } }; // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -332,7 +339,7 @@ function fmt(n) {
 function buildingCost(b) {
   const owned = state.built[b.key];
   const cost = {};
-  for (const k in b.cost) cost[k] = Math.ceil(b.cost[k] * Math.pow(b.growth, owned));
+  for (const k in b.cost) cost[k] = Math.ceil(b.cost[k] * costDiscount() * Math.pow(b.growth, owned));
   return cost;
 }
 
@@ -342,7 +349,7 @@ function bulkCost(b, count) {
   const cost = {};
   for (const k in b.cost) {
     let sum = 0;
-    for (let i = 0; i < count; i++) sum += Math.ceil(b.cost[k] * Math.pow(b.growth, owned + i));
+    for (let i = 0; i < count; i++) sum += Math.ceil(b.cost[k] * costDiscount() * Math.pow(b.growth, owned + i));
     cost[k] = sum;
   }
   return cost;
@@ -359,7 +366,8 @@ function buyCount(b) {
 
 // 留守中に進む時間の上限（時間）
 function offlineMaxHours() {
-  return Math.min(OFFLINE_BASE_HOURS + WAREHOUSE_HOURS * state.built.warehouse, OFFLINE_MAX_HOURS);
+  const perk = hasPerk(3) ? 12 : 0; // 旅の記憶「旅の荷車」で +12時間（上限も +12時間）
+  return Math.min(OFFLINE_BASE_HOURS + WAREHOUSE_HOURS * state.built.warehouse, OFFLINE_MAX_HOURS) + perk;
 }
 
 // 値段を払えるかどうか
@@ -386,6 +394,7 @@ function globalMult() {
   m *= Math.pow(1.5, state.built.castle);  // お城1つにつき 1.5倍
   m *= Math.pow(1.25, state.built.cathedral); // 大聖堂1つにつき 1.25倍
   m *= achievementMult();                   // 実績1つにつき +2%
+  m *= 1 + LEGACY_BONUS * state.legacy.points; // 伝承ポイント1につき +10%
   if (boostActive()) m *= state.boost.mult; // イベント「豊作の祭り」中
   return m;
 }
@@ -407,6 +416,7 @@ function tapAmount() {
   UPGRADES.forEach(u => {
     if (state.upgrades[u.key] && u.effect.type === "tap") m *= u.effect.mult;
   });
+  if (hasPerk(2)) m *= 3; // 旅の記憶「器用な手」
   return m * globalMult();
 }
 
@@ -652,7 +662,8 @@ function updateEvents() {
 }
 function scheduleNextEvent() {
   const [a, b] = EVENT_INTERVAL_SEC;
-  nextEventAt = Date.now() + (a + Math.random() * (b - a)) * 1000 / SPEED;
+  const perk = hasPerk(4) ? 0.5 : 1; // 旅の記憶「幸運のお守り」で間隔が半分
+  nextEventAt = Date.now() + (a + Math.random() * (b - a)) * perk * 1000 / SPEED;
 }
 
 // イベントのボタンを描く
@@ -741,6 +752,86 @@ function renderAchievements() {
     return `<div class="ach ${done ? "done" : ""}">${done ? "🏆" : "・"} <b>${a.name}</b>　${a.desc}</div>`;
   }).join("") + `<div class="ach">タップ ${state.stats.taps.toLocaleString()}回 ／ イベント ${state.stats.events}回</div>`;
 }
+
+
+// =====================================================================
+//  転生「新天地へ旅立つ」
+//  お城を建てると、村を後にして新しい土地でやり直せます。
+//  ・建物、改良、資源はリセット
+//  ・今の村で稼いだ量に応じて「伝承ポイント」がもらえ、1ポイントにつき生産 +10%（ずっと続く）
+//  ・旅立ちの回数に応じて「旅の記憶」（便利な特典）が増える
+//  ・実績、統計、設定は残る
+// =====================================================================
+const LEGACY_BONUS = 0.1;
+const LEGACY_DIVISOR = 1e6; // ポイントの計算に使う数（大きくするとポイントが減る）
+
+// 旅立ちの回数で解放される特典
+const PERKS = [
+  { need: 1, name: "開拓の知恵",   desc: "新しい村が 🪵 木 500・🪨 石 200 を持って始まる" },
+  { need: 2, name: "器用な手",     desc: "タップで集まる量 ×3" },
+  { need: 3, name: "旅の荷車",     desc: "留守の間に進む時間 +12時間" },
+  { need: 4, name: "幸運のお守り", desc: "イベントが来る間隔が半分" },
+  { need: 5, name: "職人の血筋",   desc: "建物の値段 -10%" },
+];
+function hasPerk(n) { return state.legacy.journeys >= n; }
+function costDiscount() { return hasPerk(5) ? 0.9 : 1; }
+
+// 今旅立つと、もらえる伝承ポイント
+// 稼いだ量（価値の合計）の3乗根。たくさん稼ぐほど増えるが、増え方はだんだんゆるやかになる
+function pendingLegacy() {
+  let v = 0;
+  for (const k in state.stats.runEarned) v += state.stats.runEarned[k] * VALUE_WEIGHT[k];
+  return Math.floor(Math.cbrt(v / LEGACY_DIVISOR));
+}
+function canJourney() { return state.built.castle >= 1; }
+
+function journey() {
+  const gain = pendingLegacy();
+  // 残すものを取っておく
+  const keep = {
+    stats: state.stats, achievements: state.achievements, log: state.log,
+    legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
+  };
+  state = newState();
+  Object.assign(state, keep);
+  state.stats.runEarned = {};
+  RESOURCES.forEach(r => state.stats.runEarned[r.key] = 0);
+  if (hasPerk(1)) { state.res.wood = 500; state.res.stone = 200; }
+  addLog("🧭 " + keep.legacy.journeys + "度目の旅立ち。伝承ポイント +" + gain + "（合計 " + keep.legacy.points + "）。新しい土地で村づくりを始めよう。");
+  const perk = PERKS.find(p => p.need === keep.legacy.journeys);
+  if (perk) addLog("📜 旅の記憶「" + perk.name + "」を得た：" + perk.desc);
+  showBanner("🧭 新天地へ！ 生産 ×" + (1 + LEGACY_BONUS * state.legacy.points).toFixed(1));
+  vibrate([50, 50, 50, 50, 120]);
+  checkNewThings(); render(); save();
+}
+
+function renderLegacy() {
+  const box = document.getElementById("legacy");
+  const gain = pendingLegacy();
+  const perksHtml = PERKS.map(p => `<div class="ach ${hasPerk(p.need) ? "done" : ""}">
+      ${hasPerk(p.need) ? "📜" : "🔒"} <b>${p.name}</b>（旅立ち${p.need}回目）　${p.desc}</div>`).join("");
+  box.innerHTML = `
+    <div>伝承ポイント：<b>${state.legacy.points}</b>（生産 +${Math.round(LEGACY_BONUS * 100 * state.legacy.points)}%）　旅立ち ${state.legacy.journeys}回</div>
+    ${canJourney()
+      ? `<button id="journeyBtn" class="journey">🧭 新天地へ旅立つ（伝承ポイント +${gain}）
+           <span class="event-sub">建物・改良・資源はリセット。実績と伝承は残ります${journeyArmed ? "　<b>もう一度押すと出発</b>" : ""}</span></button>`
+      : `<div class="item-desc">お城を建てると旅立てるようになります。</div>`}
+    ${perksHtml}`;
+}
+
+// 旅立ちボタン：誤操作を防ぐため、3秒以内に2回押すと出発
+let journeyArmed = false;
+document.getElementById("legacy").addEventListener("click", e => {
+  if (!e.target.closest("#journeyBtn")) return;
+  if (!journeyArmed) {
+    journeyArmed = true;
+    setTimeout(() => { journeyArmed = false; }, 3000);
+    render();
+    return;
+  }
+  journeyArmed = false;
+  journey();
+});
 
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
@@ -961,6 +1052,7 @@ function render() {
   document.getElementById("upgradePreview").innerHTML = previewHtml(UPGRADES, 2);
 
   renderAchievements();
+  renderLegacy();
 
   // ログ
   document.getElementById("log").innerHTML = state.log.map(t => "<p>" + t + "</p>").join("");
@@ -1076,6 +1168,7 @@ function load() {
         runEarned: Object.assign(s.stats.runEarned, saved.stats.runEarned) });
     }
     Object.assign(s.achievements, saved.achievements);
+    if (saved.legacy) Object.assign(s.legacy, saved.legacy);
     state = s;
     return true;
   } catch (err) {
