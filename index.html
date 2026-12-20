@@ -5,6 +5,10 @@
 <!-- スマホで見やすくするための設定（画面幅に合わせ、勝手に拡大しない） -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>ちいさな村</title>
+<!-- ホーム画面に追加したとき、アプリのように全画面で開くための設定 -->
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#6b8e4e">
 <style>
   /* ===== 見た目の設定（CSS） ===== */
   body {
@@ -60,6 +64,30 @@
   .buy-mode { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px; }
   .buy-mode button { text-align: center; padding: 6px; font-size: 13px; background: #e8e0cf; margin: 0; }
   .buy-mode button.active { background: #6b8e4e; color: #fff; font-weight: bold; }
+  /* 画面下のタブ */
+  main { padding-bottom: 80px; }
+  .tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: grid;
+            grid-template-columns: repeat(4, 1fr); background: #fff; box-shadow: 0 -2px 8px rgba(0,0,0,0.1);
+            padding-bottom: env(safe-area-inset-bottom); }
+  .tabbar button { margin: 0; border-radius: 0; text-align: center; font-size: 20px; padding: 8px 0 6px;
+                   background: #fff; position: relative; }
+  .tabbar button span { display: block; font-size: 11px; color: #8a7a62; }
+  .tabbar button.active { background: #eef3e8; }
+  .tabbar button.active span { color: #4f7a2e; font-weight: bold; }
+  .dot { display: none; position: absolute; top: 6px; right: 30%; width: 9px; height: 9px;
+         border-radius: 50%; background: #d9734e; }
+  .dot.on { display: block; }
+  /* おかえり画面 */
+  .welcome { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,0.35);
+             display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .welcome[hidden] { display: none; }
+  .welcome-card { background: #fffbe9; border-radius: 14px; padding: 18px; width: 100%; max-width: 380px;
+                  box-shadow: 0 8px 30px rgba(0,0,0,0.25); font-size: 14px; }
+  .welcome-title { font-size: 20px; font-weight: bold; margin-bottom: 8px; }
+  .welcome-card p { margin: 4px 0; }
+  textarea { width: 100%; box-sizing: border-box; font-size: 11px; border-radius: 8px; border: 1px solid #d8cfbd;
+             padding: 6px; margin: 6px 0; }
+  #expedition button:not(.journey) { background: #f5f1e8; }
   .job-row { display: grid; grid-template-columns: 1fr 44px 44px; gap: 6px; align-items: center; margin-top: 6px; }
   .job-row button, .job-tools button { margin: 0; text-align: center; background: #e8e0cf; padding: 8px; }
   .job-tools { display: grid; grid-template-columns: 2fr 1fr; gap: 6px; margin-top: 8px; }
@@ -159,51 +187,91 @@
     <div id="event"></div>
   </div>
 
-  <!-- タップで集めるボタン -->
-  <div class="tap-row">
-    <button id="tapWood">🪓 木を切る</button>
-    <button id="tapStone">⛏ 石を掘る</button>
-  </div>
+  <!-- ===== タブ1：建設 ===== -->
+  <section class="tab" id="tab-build">
+    <!-- タップで集めるボタン -->
+    <div class="tap-row">
+      <button id="tapWood">🪓 木を切る</button>
+      <button id="tapStone">⛏ 石を掘る</button>
+    </div>
 
-  <h2>建物</h2>
-  <!-- まとめ買いの切り替え -->
-  <div class="buy-mode" id="buyMode">
-    <button data-mode="1" class="active">×1</button>
-    <button data-mode="10">×10</button>
-    <button data-mode="max">最大</button>
-  </div>
-  <div id="buildings"></div>
-  <div id="buildingPreview"></div>
+    <h2>建物</h2>
+    <!-- まとめ買いの切り替え -->
+    <div class="buy-mode" id="buyMode">
+      <button data-mode="1" class="active">×1</button>
+      <button data-mode="10">×10</button>
+      <button data-mode="max">最大</button>
+    </div>
+    <div id="buildings"></div>
+    <div id="buildingPreview"></div>
 
-  <h2>村人の仕事</h2>
-  <div id="jobs" class="legacy"></div>
+    <h2>改良（1回だけ買える）</h2>
+    <div id="upgrades"></div>
+    <div id="upgradePreview"></div>
+  </section>
 
-  <h2>遠征</h2>
-  <div id="expedition" class="legacy"></div>
+  <!-- ===== タブ2：村人 ===== -->
+  <section class="tab" id="tab-people" hidden>
+    <h2>村人の仕事</h2>
+    <div id="jobs" class="legacy"></div>
 
-  <h2>改良（1回だけ買える）</h2>
-  <div id="upgrades"></div>
-  <div id="upgradePreview"></div>
+    <h2>遠征</h2>
+    <div id="expedition" class="legacy"></div>
+  </section>
 
-  <h2>旅立ち（転生）</h2>
-  <div id="legacy" class="legacy"></div>
+  <!-- ===== タブ3：記録 ===== -->
+  <section class="tab" id="tab-record" hidden>
+    <h2>できごと</h2>
+    <div id="log"></div>
 
-  <h2>実績</h2>
-  <!-- details は、タップで開いたり閉じたりできる入れ物です -->
-  <details id="achBox">
-    <summary id="achSummary"></summary>
-    <div id="achList"></div>
-  </details>
+    <h2>実績</h2>
+    <!-- details は、タップで開いたり閉じたりできる入れ物です -->
+    <details id="achBox">
+      <summary id="achSummary"></summary>
+      <div id="achList"></div>
+    </details>
 
-  <h2>できごと</h2>
-  <div id="log"></div>
+    <h2>旅立ち（転生）</h2>
+    <div id="legacy" class="legacy"></div>
+  </section>
 
-  <h2>設定</h2>
-  <button class="small-btn" id="fxBtn"></button>
-  <button class="small-btn" id="vibeBtn"></button>
-  <button class="small-btn" id="resetBtn">最初からやり直す</button>
-  <div class="version" id="version"></div>
+  <!-- ===== タブ4：設定 ===== -->
+  <section class="tab" id="tab-settings" hidden>
+    <h2>設定</h2>
+    <button class="small-btn" id="fxBtn"></button>
+    <button class="small-btn" id="vibeBtn"></button>
+
+    <h2>セーブのバックアップ</h2>
+    <div class="item-desc">機種変更やデータ消去に備えて、セーブを文字の列として書き出せます。メモ帳などに貼って保管してください。</div>
+    <textarea id="backupText" rows="4" placeholder="ここに書き出したセーブが出ます。読み込むときは、ここに貼り付けてください。"></textarea>
+    <div class="job-tools">
+      <button id="exportBtn">書き出してコピー</button>
+      <button id="importBtn">読み込む</button>
+    </div>
+    <div class="item-desc" id="backupMsg"></div>
+
+    <h2>リセット</h2>
+    <button class="small-btn" id="resetBtn">最初からやり直す</button>
+    <div class="version" id="version"></div>
+  </section>
 </main>
+
+<!-- 画面下のタブ -->
+<nav class="tabbar" id="tabbar">
+  <button data-tab="build" class="active">🏠<span>建設</span></button>
+  <button data-tab="people">👥<span>村人</span><i class="dot" id="dot-people"></i></button>
+  <button data-tab="record">📜<span>記録</span><i class="dot" id="dot-record"></i></button>
+  <button data-tab="settings">⚙<span>設定</span></button>
+</nav>
+
+<!-- おかえり画面（留守の後に開いたとき） -->
+<div class="welcome" id="welcome" hidden>
+  <div class="welcome-card">
+    <div class="welcome-title">🌙 おかえりなさい</div>
+    <div id="welcomeBody"></div>
+    <button id="welcomeOk" class="journey">村へもどる</button>
+  </div>
+</div>
 
 <!-- エフェクトを表示するための透明な層 -->
 <div id="fx"></div>
@@ -219,7 +287,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "2.1"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "2.2"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -1116,6 +1184,90 @@ document.getElementById("expedition").addEventListener("click", e => {
   checkNewThings(); render(); save();
 });
 
+
+// =====================================================================
+//  タブの切り替え
+// =====================================================================
+document.getElementById("tabbar").addEventListener("click", e => {
+  const b = e.target.closest("button[data-tab]");
+  if (!b) return;
+  document.querySelectorAll(".tab").forEach(t => t.hidden = t.id !== "tab-" + b.dataset.tab);
+  document.querySelectorAll("#tabbar button").forEach(x => x.classList.toggle("active", x === b));
+  window.scrollTo(0, 0);
+});
+// タブの赤い点（見てほしいものがあるとき）
+function renderDots() {
+  const expReady = state.expedition && Date.now() >= state.expedition.end;
+  const expIdle = !state.expedition && villagersFree() >= 2;
+  document.getElementById("dot-people").classList.toggle("on", !!(expReady || expIdle));
+  document.getElementById("dot-record").classList.toggle("on", canJourney());
+  // ブラウザのタブ名にも、遠征の帰還を表示
+  document.title = (expReady ? "🎒 " : "") + "ちいさな村";
+}
+
+// =====================================================================
+//  おかえり画面
+// =====================================================================
+function showWelcome(timeStr, gainedList) {
+  const lines = [`<p>留守の <b>${timeStr}</b> の間に、村は働き続けていました。</p>`];
+  gainedList.forEach(g => lines.push(`<p>${g}</p>`));
+  lines.push(`<p>今の季節：${currentSeason().name}（${currentSeason().text}）</p>`);
+  if (state.expedition && Date.now() >= state.expedition.end) lines.push("<p>🎒 遠征隊が帰ってきています（村人タブ）</p>");
+  else if (!state.expedition) lines.push("<p>🎒 遠征に出せる村人がいます（村人タブ）</p>");
+  document.getElementById("welcomeBody").innerHTML = lines.join("");
+  document.getElementById("welcome").hidden = false;
+}
+document.getElementById("welcomeOk").addEventListener("click", () => {
+  document.getElementById("welcome").hidden = true;
+  confetti(window.innerWidth / 2, window.innerHeight / 2, 30, 150);
+});
+
+// =====================================================================
+//  セーブのバックアップ（書き出し・読み込み）
+//  セーブデータ(JSON)を、コピーしやすい1行の文字列(Base64)にします。
+// =====================================================================
+function exportSave() {
+  save();
+  const json = localStorage.getItem(SAVE_KEY);
+  // 日本語を含むので、いったんUTF-8のバイト列にしてからBase64にする
+  return btoa(String.fromCharCode(...new TextEncoder().encode(json)));
+}
+function importSave(code) {
+  const bytes = Uint8Array.from(atob(code.trim()), c => c.charCodeAt(0));
+  const json = new TextDecoder().decode(bytes);
+  const data = JSON.parse(json); // 壊れた文字列ならここでエラーになる
+  if (!data.res || !data.built) throw new Error("ちいさな村のセーブではありません");
+  localStorage.setItem(SAVE_KEY, json);
+}
+document.getElementById("exportBtn").addEventListener("click", async () => {
+  const code = exportSave();
+  document.getElementById("backupText").value = code;
+  try {
+    await navigator.clipboard.writeText(code);
+    document.getElementById("backupMsg").textContent = "コピーしました。メモ帳などに貼って保管してください。";
+  } catch {
+    document.getElementById("backupMsg").textContent = "上の文字をすべて選んでコピーしてください。";
+  }
+});
+let importArmed = false;
+document.getElementById("importBtn").addEventListener("click", e => {
+  const msg = document.getElementById("backupMsg");
+  if (!importArmed) {
+    importArmed = true;
+    msg.textContent = "今の村は上書きされます。もう一度「読み込む」を押すと実行します。";
+    setTimeout(() => { importArmed = false; }, 4000);
+    return;
+  }
+  importArmed = false;
+  try {
+    importSave(document.getElementById("backupText").value);
+    location.reload(); // 読み込み直して、セーブから始める
+  } catch (err) {
+    console.error(err);
+    msg.textContent = "読み込めませんでした。文字が途中で切れていないか確認してください。";
+  }
+});
+
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
   BUILDINGS.concat(UPGRADES).forEach(item => {
@@ -1351,6 +1503,7 @@ function render() {
   htmlOf("upgradePreview").value = previewHtml(UPGRADES, 2);
 
   renderJobs();
+  renderDots();
   renderExpedition();
   renderAchievements();
   renderLegacy();
@@ -1502,6 +1655,8 @@ function applyOffline() {
   const min = Math.floor(sec / 60);
   const timeText = min >= 60 ? Math.floor(min / 60) + "時間" + (min % 60) + "分" : min + "分";
   if (gained) addLog("🌙 留守の " + timeText + " の間に：" + gained);
+  // 5分以上の留守なら、おかえり画面を出す
+  if (sec >= 300 && gained) showWelcome(timeText, gained.split("、"));
   debugLog("オフライン進行:", sec, "秒");
 }
 
