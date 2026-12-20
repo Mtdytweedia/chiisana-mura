@@ -643,7 +643,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "9.7"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "9.8"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -4171,22 +4171,34 @@ function doResearch(key) {
   flash(); vibrate([20, 30, 20]);
 }
 
+// 研究を「親のすぐ下に子」が来る順（深さ優先）にならべ、字下げの深さもつける
+function researchTreeOrder() {
+  const out = [];
+  const visit = (need, depth) => RESEARCH.filter(r => r.need === need).forEach(r => { out.push({ r, depth }); visit(r.key, depth + 1); });
+  visit(null, 0);
+  return out;
+}
 function renderResearch() {
   if (state.built.library < 1 && !Object.keys(state.research).length) {
     htmlOf("research").value = '<div class="item-desc">🔒 図書館を建てると研究できます（図書館は家10軒で登場）</div>';
     return;
   }
-  htmlOf("research").value = RESEARCH.map(r => {
-    if (hasResearch(r.key)) return `<div class="ach done">✅ <b>${r.name}</b>　${r.desc}</div>`;
+  // 研究のつながりを木の形で表示（9.8）。親（need）の下に子を字下げして並べる
+  const done = RESEARCH.filter(r => hasResearch(r.key)).length;
+  htmlOf("research").value = `<div class="item-desc">🌳 研究の木　${done} / ${RESEARCH.length} 完了（✅終わった・🔬いまできる・🔒まだ）</div>` +
+    researchTreeOrder().map(({ r, depth }) => {
+    const pad = `style="margin-left:${depth * 16}px"`;
+    const branch = depth ? "└ " : "";
+    if (hasResearch(r.key)) return `<div class="ach done research-node" ${pad}>${branch}✅ <b>${r.name}</b>　${r.desc}</div>`;
     if (r.need && !hasResearch(r.need)) {
       const needName = RESEARCH.find(x => x.key === r.need).name;
-      return `<div class="ach">🔒 <b>${r.name}</b>　（先に「${needName}」）</div>`;
+      return `<div class="ach research-node" ${pad}>${branch}🔒 <b>${r.name}</b>　${r.desc}（先に「${needName}」）</div>`;
     }
     const ok = state.res.knowledge >= r.cost;
-    return `<button data-research="${r.key}" ${ok ? "" : "disabled"}>
-      <div class="item-title">🔬 ${r.name}</div>
+    return `<div ${pad}><button data-research="${r.key}" class="${ok ? "recommend" : ""}" ${ok ? "" : "disabled"}>
+      <div class="item-title">${branch}🔬 ${r.name}　<span class="badge">いまできる</span></div>
       <div class="item-desc">${r.desc}</div>
-      <div class="item-cost">📚 知識 ${fmt(r.cost)}</div></button>`;
+      <div class="item-cost">📚 知識 ${fmt(r.cost)}${ok ? "" : "（あと " + fmt(r.cost - state.res.knowledge) + "）"}</div></button></div>`;
   }).join("");
 }
 document.getElementById("research").addEventListener("click", e => {
