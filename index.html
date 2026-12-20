@@ -215,6 +215,9 @@
   .inst-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
   .inst-row button { font-size: 18px; padding: 16px 4px; text-align: center; transition: transform 0.1s, background 0.1s; }
   .inst-row button.lit { background: #ffd95a; transform: scale(1.06); }
+  .pond-view { font-size: 20px; background: #d9ecf5; border-radius: 8px; padding: 4px 6px; margin-bottom: 4px; word-break: break-all; }
+  .fishbook { font-size: 13px; margin-top: 4px; }
+  #fishbook { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; margin-top: 4px; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
   /* 説明をかくす（設定「カードを小さく」） */
@@ -313,6 +316,14 @@
 
     <h2>🐾 牧場</h2>
     <div id="ranch" class="legacy"></div>
+
+    <h2>🎣 釣り池</h2>
+    <div id="pond" class="legacy"></div>
+    <!-- 図鑑は開いたままにできるよう、毎秒書きかわる欄とは分けておく -->
+    <details id="fishBox" class="legacy fishbook">
+      <summary id="fishSum">🐟 魚図鑑</summary>
+      <div id="fishbook"></div>
+    </details>
 
     <h2>🎵 村の音楽会</h2>
     <div id="concert" class="legacy"></div>
@@ -460,7 +471,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "5.2"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "5.3"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -611,6 +622,8 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              pondAt: 0,          // 釣り池を最後に引き上げた時刻（転生しても残る）
+              fishbook: {},       // 魚図鑑（転生しても残る）
               concertAt: 0,       // 最後に音楽会を開いた時刻（転生しても残る）
               animals: {},        // 牧場の動物（例：{ hen: 3 }、転生でリセット）
               autoBuy: false,     // 村長におまかせ（ON/OFF）
@@ -730,6 +743,79 @@ function globalMult() {
 }
 
 // ある建物にかかる改良の倍率
+// ---------------------------------------------------------------------
+//  釣り池（家を10軒建てると登場）
+//  20分ごとに1匹ずつ魚がかかり、最大12匹までたまります（留守の間も）。
+//  まとめて引き上げると、魚の種類に応じて食料や金貨がもらえ、魚図鑑に記録されます。
+//  魚図鑑は旅立っても残ります。
+// ---------------------------------------------------------------------
+const POND_MIN = 20;  // 1匹かかるまでの分
+const POND_MAX = 12;  // たまる上限
+// weight: 出やすさ  res: お礼の資源  mins: その資源の生産 何分ぶんか
+const FISH = [
+  { key: "minnow",  name: "🐟 メダカ",       weight: 30, res: "food", mins: 2 },
+  { key: "crucian", name: "🐟 フナ",         weight: 25, res: "food", mins: 3 },
+  { key: "loach",   name: "🐟 ドジョウ",     weight: 15, res: "food", mins: 4 },
+  { key: "carp",    name: "🐠 コイ",         weight: 10, res: "food", mins: 8 },
+  { key: "catfish", name: "🐡 ナマズ",       weight: 7,  res: "gold", mins: 5 },
+  { key: "trout",   name: "🐟 ニジマス",     weight: 5,  res: "gold", mins: 8 },
+  { key: "eel",     name: "🐍 ウナギ",       weight: 3,  res: "gold", mins: 15 },
+  { key: "turtle",  name: "🐢 カメ",         weight: 2,  res: "knowledge", mins: 20 },
+  { key: "koi",     name: "🎏 錦鯉",         weight: 1.5, res: "gold", mins: 40 },
+  { key: "boot",    name: "👢 古い長ぐつ",   weight: 1.2, res: "wood", mins: 1 },
+  { key: "goldfish",name: "✨ 金色の魚",     weight: 0.5, res: "gold", mins: 120 },
+  { key: "master",  name: "🐉 池のぬし",     weight: 0.2, res: "knowledge", mins: 120 },
+];
+function pondUnlocked() { return state.built.house >= 10; }
+// 今たまっている数（最後に引き上げてからの時間で計算）
+function pondStock() {
+  if (!state.pondAt) return 0;
+  return Math.min(POND_MAX, Math.floor((Date.now() - state.pondAt) / (POND_MIN * 60000)));
+}
+function rollFish() {
+  const total = FISH.reduce((a, f) => a + f.weight, 0);
+  let r = Math.random() * total;
+  for (const f of FISH) { r -= f.weight; if (r < 0) return f; }
+  return FISH[0];
+}
+function claimPond() {
+  const n = pondStock();
+  if (n <= 0) return;
+  state.pondAt = Date.now();
+  const rates = ratesPerSec();
+  const got = {}, names = [];
+  for (let i = 0; i < n; i++) {
+    const f = rollFish();
+    // その資源をまだ作れないときは、食料（それもなければ木）で受け取る
+    const res = rates[f.res] > 0 ? f.res : rates.food > 0 ? "food" : "wood";
+    const amt = Math.max(1, (rates[res] || 0) * f.mins * 60);
+    got[res] = (got[res] || 0) + amt;
+    if (!state.fishbook[f.key]) { names.push(f.name); if (f.weight <= 1.5) showBanner("🎣 " + f.name + " を釣り上げた！"); }
+    state.fishbook[f.key] = (state.fishbook[f.key] || 0) + 1;
+  }
+  for (const k in got) { state.res[k] += got[k]; earn(k, got[k]); }
+  addLog("🎣 釣り池から " + n + " 匹引き上げた。" + Object.keys(got).map(k => resName(k) + " +" + fmt(got[k])).join("・") +
+    (names.length ? "　はじめて：" + names.join("、") : ""));
+  sfx("coin"); vibrate(20);
+}
+function renderPond() {
+  document.getElementById("fishBox").hidden = !pondUnlocked();
+  if (!pondUnlocked()) { htmlOf("pond").value = '<div class="item-desc">🔒 家を10軒建てると、釣り池ができます</div>'; return; }
+  if (!state.pondAt) state.pondAt = Date.now(); // はじめて見たときから魚がかかり始める
+  const n = pondStock();
+  const next = n >= POND_MAX ? 0 : POND_MIN * 60 - ((Date.now() - state.pondAt) / 1000) % (POND_MIN * 60);
+  const found = FISH.filter(f => state.fishbook[f.key]).length;
+  htmlOf("pond").value = `<div class="pond-view">${"🐟".repeat(n) || "〰️ 〰️ 〰️"}</div>
+    <div class="job-tools"><button id="pondBtn" ${n > 0 ? "" : "disabled"}>🎣 引き上げる（${n}/${POND_MAX}匹）</button></div>
+    <div class="item-wait">${n >= POND_MAX ? "いっぱいです！ 引き上げよう" : "次の1匹まで あと " + timeText(next)}</div>`;
+  htmlOf("fishSum").value = "🐟 魚図鑑 " + found + "/" + FISH.length;
+  htmlOf("fishbook").value = FISH.map(f => state.fishbook[f.key] ? `<div>${f.name} ×${state.fishbook[f.key]}</div>` : "<div>❓ ？？？</div>").join("");
+}
+document.getElementById("pond").addEventListener("click", e => {
+  if (!e.target.closest("#pondBtn")) return;
+  claimPond(); render(); save();
+});
+
 // ---------------------------------------------------------------------
 //  村の音楽会（ミニゲーム）
 //  楽器が光った順番をおぼえて、同じ順にタップします（3音から始まって最大8音）。
@@ -1586,6 +1672,8 @@ const ACHIEVEMENTS = [
   { key: "curio6",    name: "目利きの村",     desc: "珍品を6つ集める",          check: () => curioCount() >= 6 },
   { key: "ranch10",   name: "にぎやかな牧場", desc: "動物を合わせて10匹飼う",   check: () => Object.values(state.animals).reduce((a, b) => a + b, 0) >= 10 },
   { key: "concert8",  name: "村の楽団",       desc: "音楽会で8音の合奏をやりとげる", check: () => (state.stats.concertBest || 0) >= 8 },
+  { key: "fish6",     name: "釣り名人",       desc: "魚図鑑を6種類うめる",      check: () => Object.keys(state.fishbook).length >= 6 },
+  { key: "fishall",   name: "池のぬしと友だち", desc: "魚図鑑をすべてうめる",   check: () => Object.keys(state.fishbook).length >= FISH.length },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -1674,7 +1762,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly, concertAt: state.concertAt, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2190,7 +2278,9 @@ function renderDots() {
   const expIdle = !state.expedition && villagersFree() >= 2;
   const sr = state.seasonReq;
   const reqOk = state.requests.some(r => state.res[r.key] >= r.amount) || (sr && !sr.done && state.res[sr.key] >= sr.amount);
-  document.getElementById("dot-people").classList.toggle("on", !!(expReady || expIdle || reqOk));
+  const concertOk = concertUnlocked() && concertWait() <= 0 && !concert; // 音楽会が開ける
+  const pondOk = pondUnlocked() && pondStock() >= POND_MAX;            // 釣り池がいっぱい
+  document.getElementById("dot-people").classList.toggle("on", !!(expReady || expIdle || reqOk || concertOk || pondOk));
   document.getElementById("dot-record").classList.toggle("on", canJourney() || weeklyClaimable());
   // ブラウザのタブ名にも、遠征の帰還を表示
   document.title = (expReady ? "🎒 " : "") + "ちいさな村";
@@ -3480,6 +3570,7 @@ function render() {
   renderLegacy();
   renderWeekly();
   renderConcert();
+  renderPond();
   renderCaravan();
   renderRanch();
   renderAutoBuy();
@@ -3624,6 +3715,8 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    s.pondAt = saved.pondAt || 0;
+    Object.assign(s.fishbook, saved.fishbook);
     s.concertAt = saved.concertAt || 0;
     Object.assign(s.animals, saved.animals);
     s.autoBuy = !!saved.autoBuy;
