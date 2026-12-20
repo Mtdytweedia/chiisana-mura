@@ -19,12 +19,18 @@
   .rank { font-size: 13px; color: #8a7a62; }
 
   /* 資源の表示欄 */
+  /* 画面上部に固定する部分（スクロールしても資材が見える） */
+  .top-bar {
+    position: sticky; top: 0; z-index: 5;
+    background: #f5f1e8; padding: 6px 0 4px;
+    box-shadow: 0 4px 6px -4px rgba(0,0,0,0.15);
+  }
   .resources {
-    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
-    background: #fff; border-radius: 10px; padding: 10px; margin: 10px 0;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 4px;
+    background: #fff; border-radius: 10px; padding: 6px 8px; margin: 4px 0 0;
   }
   .res-name { font-size: 13px; color: #8a7a62; }
-  .res-value { font-size: 20px; font-weight: bold; }
+  .res-value { font-size: 18px; font-weight: bold; }
   .res-rate { font-size: 12px; color: #6b8e4e; }
 
   /* ボタン共通 */
@@ -41,6 +47,18 @@
   .item-desc { font-size: 12px; color: #8a7a62; }
   .item-cost { font-size: 13px; }
   .count { float: right; font-weight: bold; }
+  .item-effect { font-size: 12px; color: #4f7a2e; }        /* 建物の効果 */
+  .item-wait { font-size: 11px; color: #a08f74; }          /* あと何秒で買えるか */
+  /* おすすめの印 */
+  button.recommend { box-shadow: 0 0 0 2px #e2b33c inset; }
+  .badge { display: inline-block; background: #e2b33c; color: #fff; font-size: 11px;
+           border-radius: 6px; padding: 1px 6px; margin-left: 4px; vertical-align: middle; }
+  /* 予告（まだ作れない建物・改良） */
+  .preview { background: #ece5d6; border-radius: 10px; padding: 10px 12px; margin-bottom: 6px;
+             color: #8a7a62; font-size: 13px; }
+  .preview .item-title { color: #8a7a62; }
+  .bar { height: 5px; background: #d8cfbd; border-radius: 3px; margin-top: 5px; overflow: hidden; }
+  .bar > div { height: 100%; background: #6b8e4e; }
 
   h2 { font-size: 15px; margin: 16px 0 6px; border-bottom: 1px solid #d8cfbd; }
 
@@ -107,11 +125,13 @@
 </head>
 <body>
 <main>
-  <h1>🏡 ちいさな村</h1>
-  <div class="rank" id="rank"></div>
-
-  <!-- 資源の数はJavaScriptがここに書き込みます -->
-  <div class="resources" id="resources"></div>
+  <!-- この枠はスクロールしても画面上部に残ります -->
+  <div class="top-bar">
+    <h1>🏡 ちいさな村</h1>
+    <div class="rank" id="rank"></div>
+    <!-- 資源の数はJavaScriptがここに書き込みます -->
+    <div class="resources" id="resources"></div>
+  </div>
 
   <!-- タップで集めるボタン -->
   <div class="tap-row">
@@ -121,9 +141,11 @@
 
   <h2>建物</h2>
   <div id="buildings"></div>
+  <div id="buildingPreview"></div>
 
   <h2>改良（1回だけ買える）</h2>
   <div id="upgrades"></div>
+  <div id="upgradePreview"></div>
 
   <h2>できごと</h2>
   <div id="log"></div>
@@ -472,6 +494,133 @@ function checkNewThings() {
   }
 }
 
+
+// =====================================================================
+//  表示を助ける計算（効果・おすすめ・予告）
+// =====================================================================
+
+// 資源ごとの「価値の重み」。おすすめを選ぶとき、木1個と金貨1個を同じに扱わないため。
+// 数字を変えると、おすすめの選ばれ方が変わります。
+const VALUE_WEIGHT = { wood: 1, stone: 1.5, food: 1.5, gold: 10 };
+// 改良で「タップの量」が増える価値を計算するとき、1秒に何回タップする想定か
+const TAPS_PER_SEC = 0.5;
+
+// 1秒あたりの増え方を、価値の合計1つの数にまとめる
+function totalValue(rates) {
+  let v = 0;
+  for (const k in rates) v += rates[k] * VALUE_WEIGHT[k];
+  return v + tapAmount() * TAPS_PER_SEC * VALUE_WEIGHT.wood;
+}
+
+// 値段を、価値の合計1つの数にまとめる
+function costValue(cost) {
+  let v = 0;
+  for (const k in cost) v += cost[k] * VALUE_WEIGHT[k];
+  return v;
+}
+
+// 「もし change() をしたら」生産がどれだけ増えるかを調べる。
+// 一時的に state を変えて計算し、すぐ元に戻します。
+function gainIf(change, undo) {
+  const before = totalValue(ratesPerSec());
+  change();
+  const after = totalValue(ratesPerSec());
+  undo();
+  return after - before;
+}
+
+// 秒数を「1分20秒」のような文に
+function timeText(sec) {
+  if (!isFinite(sec)) return "今の生産では貯まりません";
+  if (sec < 60) return Math.ceil(sec) + "秒";
+  if (sec < 3600) return Math.floor(sec / 60) + "分" + Math.ceil(sec % 60) + "秒";
+  return Math.floor(sec / 3600) + "時間" + Math.floor((sec % 3600) / 60) + "分";
+}
+
+// その値段が貯まるまで、あと何秒か（今の生産のペースで）
+function secondsToAfford(cost, rates) {
+  let worst = 0;
+  for (const k in cost) {
+    const lack = cost[k] - state.res[k];
+    if (lack <= 0) continue;
+    worst = Math.max(worst, rates[k] > 0 ? lack / rates[k] : Infinity);
+  }
+  return worst;
+}
+
+// 建物1つあたりの効果を文にする（例：「1つで 🪵 木 +0.5/秒（合計 +2.5/秒）」）
+function effectText(b) {
+  const n = state.built[b.key];
+  if (b.key === "house") {
+    return "1軒で 全生産 +10%（今 ×" + globalMult().toFixed(2) + "）";
+  }
+  if (b.key === "castle") {
+    return "1つで 全生産 ×2（今 ×" + globalMult().toFixed(2) + "）";
+  }
+  const parts = [];
+  for (const k in b.produce) {
+    const base = b.produce[k];
+    const one = base > 0 ? base * buildingMult(b.key) * globalMult() : base;
+    const name = RESOURCES.find(r => r.key === k).name;
+    parts.push(name + " " + (one >= 0 ? "+" : "") + fmt(one) + "/秒" +
+      (n > 0 ? "（合計 " + (one >= 0 ? "+" : "") + fmt(one * n) + "）" : ""));
+  }
+  return "1つで " + parts.join("、");
+}
+
+// 解放条件を文にする（例：「🪵 木 20」「きこり小屋 5軒」）
+function unlockText(cond) {
+  return Object.keys(cond).map(k => {
+    const r = RESOURCES.find(x => x.key === k);
+    if (r) return r.name + " " + fmt(cond[k]) + " 持つ";
+    const b = BUILDINGS.find(x => x.key === k);
+    return b.name + " を " + cond[k] + " つ建てる";
+  }).join("・");
+}
+
+// 解放条件をどれくらい満たしたか（0〜1）。予告のバーに使う
+function unlockProgress(cond) {
+  let p = 1;
+  for (const k in cond) {
+    const have = state.res[k] ?? state.built[k] ?? 0;
+    p = Math.min(p, have / cond[k]);
+  }
+  return Math.max(0, Math.min(1, p));
+}
+
+// 今見えている建物・改良の中から、いちばんお得なものを1つ選ぶ。
+// 「貯まるまでの時間 ＋ 元が取れるまでの時間」が一番短いものを、おすすめにします。
+function findRecommendation(rates) {
+  let best = null, bestScore = Infinity;
+  const check = (key, cost, gain) => {
+    if (gain <= 0) return;
+    const score = secondsToAfford(cost, rates) + costValue(cost) / gain;
+    debugLog("おすすめ候補", key, Math.round(score));
+    if (score < bestScore) { bestScore = score; best = key; }
+  };
+  BUILDINGS.filter(b => state.seen[b.key]).forEach(b => {
+    const gain = gainIf(() => state.built[b.key]++, () => state.built[b.key]--);
+    check(b.key, buildingCost(b), gain);
+  });
+  UPGRADES.filter(u => state.seen[u.key] && !state.upgrades[u.key]).forEach(u => {
+    const gain = gainIf(() => state.upgrades[u.key] = true, () => delete state.upgrades[u.key]);
+    check(u.key, u.cost, gain);
+  });
+  return best;
+}
+
+// 予告の表示（まだ見えていないものを、先頭から max 個まで）
+function previewHtml(list, max) {
+  const next = list.filter(x => !state.seen[x.key]).slice(0, max);
+  return next.map(x => `
+    <div class="preview">
+      <div class="item-title">🔒 ${x.name}</div>
+      <div>${x.desc}</div>
+      <div>解放条件：${unlockText(x.unlock)}</div>
+      <div class="bar"><div style="width:${Math.round(unlockProgress(x.unlock) * 100)}%"></div></div>
+    </div>`).join("");
+}
+
 // =====================================================================
 //  画面の表示
 // =====================================================================
@@ -496,30 +645,44 @@ function render() {
   document.getElementById("tapWood").textContent = "🪓 木を切る (+" + fmt(tapAmount()) + ")";
   document.getElementById("tapStone").textContent = "⛏ 石を掘る (+" + fmt(tapAmount()) + ")";
 
+  // おすすめを1つ選ぶ
+  const rec = findRecommendation(rates);
+  const badge = key => key === rec ? '<span class="badge">⭐おすすめ</span>' : "";
+  // まだ買えないときは「あと何秒」を出す
+  const waitHtml = cost => canAfford(cost) ? ""
+    : `<div class="item-wait">あと ${timeText(secondsToAfford(cost, rates))}</div>`;
+
   // 建物のボタン（見えるものだけ）
   document.getElementById("buildings").innerHTML = BUILDINGS
     .filter(b => state.seen[b.key])
     .map(b => {
       const cost = buildingCost(b);
       return `
-        <button data-build="${b.key}" ${canAfford(cost) ? "" : "disabled"}>
+        <button data-build="${b.key}" class="${b.key === rec ? "recommend" : ""}" ${canAfford(cost) ? "" : "disabled"}>
           <span class="count">${state.built[b.key]}</span>
-          <div class="item-title">${b.name}</div>
+          <div class="item-title">${b.name}${badge(b.key)}</div>
           <div class="item-desc">${b.desc}</div>
+          <div class="item-effect">${effectText(b)}</div>
           <div class="item-cost">${costText(cost)}</div>
+          ${waitHtml(cost)}
         </button>`;
     }).join("");
+  // 次の建物の予告（1つ）
+  document.getElementById("buildingPreview").innerHTML = previewHtml(BUILDINGS, 1);
 
   // 改良のボタン（見えていて、まだ買っていないものだけ）
   const ups = UPGRADES.filter(u => state.seen[u.key] && !state.upgrades[u.key]);
   document.getElementById("upgrades").innerHTML = ups.length === 0
     ? '<div class="item-desc">今はありません</div>'
     : ups.map(u => `
-        <button data-upgrade="${u.key}" ${canAfford(u.cost) ? "" : "disabled"}>
-          <div class="item-title">${u.name}</div>
+        <button data-upgrade="${u.key}" class="${u.key === rec ? "recommend" : ""}" ${canAfford(u.cost) ? "" : "disabled"}>
+          <div class="item-title">${u.name}${badge(u.key)}</div>
           <div class="item-desc">${u.desc}</div>
           <div class="item-cost">${costText(u.cost)}</div>
+          ${waitHtml(u.cost)}
         </button>`).join("");
+  // 次の改良の予告（2つ）
+  document.getElementById("upgradePreview").innerHTML = previewHtml(UPGRADES, 2);
 
   // ログ
   document.getElementById("log").innerHTML = state.log.map(t => "<p>" + t + "</p>").join("");
