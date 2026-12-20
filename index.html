@@ -496,6 +496,7 @@
       <summary id="museumSum"><b>🏛 博物館をのぞく</b></summary>
       <div id="museum"></div>
     </details>
+    <div id="exhibit" class="legacy" style="margin-top:6px"></div>
 
     <h2>統計</h2>
     <details id="statsBox" class="legacy">
@@ -634,7 +635,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "9.1"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "9.2"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -788,7 +789,8 @@ function newState() {
               play: { slot: "", n: 0, done: false }, // 季節のあそび（季節ごとに1回）
               playMemo: {},      // 季節のあそびの思い出（季節ごとに完成させた回数。旅立っても残る）
               friendGiftDay: "", // 親友から贈り物をもらった日
-              handmade: {},      // 親友からもらった手作り品の記録（博物館に飾る。9.0）
+              handmade: {},
+              exhibitWeek: "",   // 特別展をひらいた週（9.2）      // 親友からもらった手作り品の記録（博物館に飾る。9.0）
               villagerBdayDay: "", // 村人の誕生日をお祝いした日（8.6）         // 村人ごとのなかよし度（おねがいをかなえた回数）     // あいさつ済みの時間帯（30分ごとに新しい村人が話しかけてくる）
               monument: 0,
               daily: { last: "", streak: 0 },
@@ -2174,7 +2176,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds, friendGiftDay: state.friendGiftDay, handmade: state.handmade, villagerBdayDay: state.villagerBdayDay, play: state.play, playMemo: state.playMemo,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds, friendGiftDay: state.friendGiftDay, handmade: state.handmade, exhibitWeek: state.exhibitWeek, villagerBdayDay: state.villagerBdayDay, play: state.play, playMemo: state.playMemo,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -3351,6 +3353,8 @@ function makeNews(news, startTime) {
     items.push({ score: 11, text: "🗣 " + personName(i) + "「" + escapeHtml(personLine(i)) + "」" });
   }
   if (state.favor) items.push({ score: 30, text: "🙏 " + personName(state.favor.p) + "が、村長におねがいがあるそうだ" });
+  if (museumCount() > 0) items.push({ score: 13, text: "🏛 博物館に、今日は " + museumVisitors() + "人が来館" });
+  if (exhibitReady()) items.push({ score: 40, text: "🎪 博物館で特別展「" + exhibitRoom().name + "」の準備ができている" });
   if (friendGiftReady()) items.push({ score: 45, text: "💞 親友から、手作りの贈り物が届いている" });
   if (!items.length) return "";
   items.sort((a, b) => b.score - a.score);
@@ -4181,6 +4185,40 @@ function renderMuseum() {
 }
 document.getElementById("museumBox").addEventListener("toggle", () => renderMuseum());
 
+// ---------------------------------------------------------------------
+//  博物館の特別展（9.2）
+//  毎週ひとつの部屋がテーマに選ばれます。その部屋の展示が3点以上あれば、
+//  週に1回「特別展」をひらけて、30分間 生産×2 のお祭りになります。
+// ---------------------------------------------------------------------
+const EXHIBIT_NEED = 3;
+const EXHIBIT_MINUTES = 30;
+function exhibitRoom() {
+  const rooms = museumRooms();
+  return rooms[weekInfo().num % rooms.length];
+}
+function exhibitCount() { return exhibitRoom().items.filter(x => x.has).length; }
+function exhibitReady() { return state.exhibitWeek !== weekInfo().key && exhibitCount() >= EXHIBIT_NEED; }
+function openExhibit() {
+  if (!exhibitReady()) return;
+  state.exhibitWeek = weekInfo().key;
+  addBoost(2, EXHIBIT_MINUTES * 60000);
+  state.stats.exhibits = (state.stats.exhibits || 0) + 1;
+  const room = exhibitRoom();
+  addLog("🏛 特別展「" + room.name + "」をひらいた！ 村じゅうから人が集まり、" + EXHIBIT_MINUTES + "分間 生産 ×2");
+  showBanner("🏛 特別展 " + room.name + "！");
+}
+function renderExhibit() {
+  const room = exhibitRoom(), n = exhibitCount();
+  const done = state.exhibitWeek === weekInfo().key;
+  htmlOf("exhibit").value = `<div>🏛 今週の特別展：<b>${room.name}</b>（展示 ${n} / ${room.items.length}）</div>` +
+    (done ? `<div class="item-desc">✨ 今週の特別展はひらき済み。来週はちがうテーマになります</div>`
+      : n >= EXHIBIT_NEED ? `<button data-exhibit="1" class="recommend">🎪 特別展をひらく（${EXHIBIT_MINUTES}分間 生産×2・週1回）</button>`
+      : `<div class="item-desc">この部屋の展示が ${EXHIBIT_NEED}点以上あると、特別展をひらけます（あと ${EXHIBIT_NEED - n}点）</div>`);
+}
+document.getElementById("exhibit").addEventListener("click", e => {
+  if (e.target.closest("button[data-exhibit]")) { openExhibit(); render(); }
+});
+
 function renderStats() {
   if (!document.getElementById("statsBox").open) return; // 開いているときだけ描く
   const st = state.stats;
@@ -4189,6 +4227,7 @@ function renderStats() {
     ["遊んだ時間（開いていた時間）", h + "時間" + m + "分"],
     ["タップ", st.taps.toLocaleString() + "回"],
     ["受け取ったイベント", st.events + "回"],
+    ["ひらいた特別展", (st.exhibits || 0) + "回"],
     ["届けた依頼", (st.requests || 0) + "件"],
     ["遠征", (st.expeditions || 0) + "回"],
     ["おみくじ", (st.omikuji || 0) + "回（大吉 " + (st.daikichi || 0) + "回）"],
@@ -5154,6 +5193,7 @@ function render() {
   renderMonument();
   renderStats();
   renderMuseum();
+  renderExhibit();
   renderResearch();
   renderDots();
   renderDaily();
