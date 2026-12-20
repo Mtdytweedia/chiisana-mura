@@ -50,6 +50,8 @@
   .tap-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
   .tap-row button { background: #6b8e4e; color: #fff; text-align: center; font-weight: bold; }
   .item-title { font-weight: bold; }
+  .stars { color: #e2a500; letter-spacing: -1px; }
+  .star-next { font-size: 11px; font-weight: normal; color: #8a7a62; margin-left: 4px; }
   .item-desc { font-size: 12px; color: #8a7a62; }
   .item-cost { font-size: 13px; }
   .count { float: right; font-weight: bold; }
@@ -410,7 +412,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "4.4"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "4.5"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -525,7 +527,7 @@ const RANKS = [
   { need: 100, name: "町" },
   { need: 250, name: "城下町" },
   { need: 450, name: "王都" },
-  { need: 700, name: "王国" },
+  { need: 750, name: "王国" },
   { need: 1000, name: "伝説の国" },
   { need: 1500, name: "神話の国" },
   { need: 2000, name: "天空の都" },
@@ -672,8 +674,18 @@ function globalMult() {
 }
 
 // ある建物にかかる改良の倍率
+// ---------------------------------------------------------------------
+//  名物（★）：同じ建物を 10・25・50・100・200 建てるごとに★が1つ増え、
+//  その建物の生産が ×1.15 ずつになる（★5つで約 ×2）。生産のある建物だけ。
+// ---------------------------------------------------------------------
+const STAR_STEPS = [10, 25, 50, 100, 200];
+const STAR_MULT = 1.15;
+function starCount(key) { return STAR_STEPS.filter(n => state.built[key] >= n).length; }
+function hasProduce(b) { return Object.values(b.produce).some(v => v > 0); }
+function nextStar(key) { return STAR_STEPS.find(n => state.built[key] < n); } // 全部取ったら undefined
+
 function buildingMult(key) {
-  let m = 1;
+  let m = Math.pow(STAR_MULT, starCount(key)); // 名物の★
   if (key === "farm" && hasResearch("rotation2")) m *= 2;     // 研究「輪作の知恵」
   if (key === "market" && hasResearch("alchemy")) m *= 2;     // 研究「錬金術」
   if (key === "library" && hasResearch("printing")) m *= 3;   // 研究「印刷術」
@@ -1415,7 +1427,7 @@ function renderAchievements() {
 //  ・実績、統計、設定は残る
 // =====================================================================
 const LEGACY_BONUS = 0.1;
-const LEGACY_DIVISOR = 1e6; // ポイントの計算に使う数（大きくするとポイントが減る）
+const LEGACY_DIVISOR = 5e8; // ポイントの計算に使う数（大きくするとポイントが減る）
 
 // 旅立ちの回数で解放される特典
 const PERKS = [
@@ -2903,6 +2915,13 @@ function render() {
   if (Date.now() - recCache.time > 1000) recCache = { time: Date.now(), key: findRecommendation(rates) };
   const rec = recCache.key;
   const badge = key => key === rec ? '<span class="badge">⭐おすすめ</span>' : "";
+  // 名物の★（生産のある建物だけ）と、次の★まであと何個か
+  const starText = b => {
+    if (!hasProduce(b)) return "";
+    const n = nextStar(b.key);
+    return ' <span class="stars">' + "★".repeat(starCount(b.key)) + "</span>" +
+      (n ? '<span class="star-next">次の★まで ' + (n - state.built[b.key]) + "</span>" : "");
+  };
   // まだ買えないときは「あと何秒」を出す
   const waitHtml = cost => canAfford(cost) ? ""
     : `<div class="item-wait">あと ${timeText(secondsToAfford(cost, rates))}</div>`;
@@ -2916,7 +2935,7 @@ function render() {
       return `
         <button data-build="${b.key}" data-count="${count}" class="${b.key === rec ? "recommend" : ""}" ${canAfford(cost) ? "" : "disabled"}>
           <span class="count">${state.built[b.key]}</span>
-          <div class="item-title">${b.name}${badge(b.key)}</div>
+          <div class="item-title">${b.name}${starText(b)}${badge(b.key)}</div>
           <div class="item-desc">${b.desc}</div>
           <div class="item-effect">${effectText(b)}</div>
           <div class="item-cost">${count > 1 ? "×" + count + "　" : ""}${costText(cost)}</div>
@@ -2994,6 +3013,7 @@ document.getElementById("buildings").addEventListener("click", e => {
   if (!canAfford(cost)) return;
   pay(cost);
   const wasZero = state.built[b.key] === 0;
+  const starsBefore = starCount(b.key);
   if (boostActive()) state.stats.festivalBuilds = (state.stats.festivalBuilds || 0) + count;
   state.built[b.key] += count;
   state.stats.builds = (state.stats.builds || 0) + count; // 週のお題用：建てた数の合計
@@ -3003,6 +3023,11 @@ document.getElementById("buildings").addEventListener("click", e => {
   floatText(r.left + r.width / 2, r.top, b.name + " +" + count);
   vibrate(count > 1 ? [20, 30, 20] : 20); sfx("build");
   if (wasZero) addLog("🔨 はじめての「" + b.name + "」が建った。");
+  if (hasProduce(b) && starCount(b.key) > starsBefore) {
+    const st = starCount(b.key);
+    addLog("🌟「" + b.name + "」が " + state.built[b.key] + " に！ 村の名物になった（★" + st + "・この建物の生産 ×" + Math.pow(STAR_MULT, st).toFixed(2) + "）");
+    showBanner("🌟 " + b.name + " ★" + st);
+  }
   debugLog("建設:", b.key, state.built[b.key]);
   checkNewThings(); render(); save();
 });
