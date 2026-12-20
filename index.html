@@ -255,6 +255,9 @@
   .shelf-item.empty { color: #b9ab92; }
   body.theme-dark .shelf-item { background: #2d2a25; }
   .play-stage { font-size: 26px; letter-spacing: 2px; text-align: center; padding: 6px 0; word-break: break-all; }
+  .people-filter { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }
+  .people-filter button { width: auto; margin: 0; padding: 4px 8px; font-size: 12px; border-radius: 14px; background: #e8e0cf; }
+  .people-filter button.active { background: #6b8e4e; color: #fff; }
   .hearts { color: #d9534f; font-size: 12px; }
   .person-row { padding: 4px 0; border-bottom: 1px dashed #e3d9c6; font-size: 13px; }
   .jump button.jump-rec { background: #fbe9b0; box-shadow: 0 0 0 1px #e2b33c inset; }
@@ -610,7 +613,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "8.4"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "8.5"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -2217,6 +2220,54 @@ const RANK_STORIES = [
   "争いも飢えもない国。子どもたちは今日も、森のはずれで焚き火を囲んで遊んでいる。物語は、ここから何度でも始まる。",
 ];
 // 村人のひとこと。{rank} は今の村の格、{house} は家の数に置きかわります
+// 村人どうしのうわさ話（8.6）。when があるものは、その条件のときだけ出る
+// {a}{b}=話している2人、{season}=季節、{house}=家の数、{rank}=村の格、{village}=村の名前
+const GOSSIP = [
+  { a: "{b}、最近いそがしそうだね。", b: "家が{house}軒にもなると、手が足りなくてね。" },
+  { a: "{rank}って呼ばれるようになったんだって。", b: "ついこの前まで小さな村だったのにねえ。" },
+  { a: "{village}の名前、気に入ってる？", b: "もちろん！ 旅の人にも自慢してるよ。" },
+  { a: "村長さん、今日も見回りしてたね。", b: "いつ寝てるんだろうね……。" },
+  { a: "今夜のごはん、なんだろう。", b: "さっきパン屋さんからいいにおいがしてたよ。" },
+  { a: "{b}の家の屋根、直した？", b: "まだ。そのうち石工さんにたのむよ。" },
+  { a: "となり村に行ったことある？", b: "ないなあ。{village}がいちばんだもん。" },
+  { a: "あの仲間たち、たのもしいね。", b: "うん、遠征から帰るといつもおみやげをくれるんだ。" },
+  { a: "子どもたち、元気だねえ。", b: "広場で鬼ごっこしてたよ。" },
+  { a: "掲示板、見た？", b: "依頼がいっぱい。村長さんにがんばってもらおう。" },
+  { when: () => currentSeason().key === "spring", a: "もう{season}だね。", b: "畑に芽が出てきたよ！" },
+  { when: () => currentSeason().key === "spring", a: "お花見、いつにする？", b: "晴れた日にみんなで行こう。" },
+  { when: () => currentSeason().key === "summer", a: "あつい〜。", b: "川で水あびしようよ。" },
+  { when: () => currentSeason().key === "summer", a: "きこりさんたち、張り切ってるね。", b: "{season}は木がよく育つからね。" },
+  { when: () => currentSeason().key === "autumn", a: "{season}は食べ物がおいしいね。", b: "焼きいも、まだ残ってるかな。" },
+  { when: () => currentSeason().key === "autumn", a: "市場がにぎやかだね。", b: "収穫物が高く売れるんだって。" },
+  { when: () => currentSeason().key === "winter", a: "さむいね……。", b: "鉱山の中はあったかいらしいよ。" },
+  { when: () => currentSeason().key === "winter", a: "雪だるま、作った？", b: "まだ。あとで手伝ってくれる？" },
+  { when: () => currentWeather().key === "rain", a: "雨だねえ。", b: "畑にはありがたい雨だよ。" },
+  { when: () => currentWeather().key === "storm", a: "すごい風！", b: "今日は家で本でも読もう。" },
+  { when: () => currentWeather().key === "fog", a: "霧で前が見えないよ。", b: "こういう日は学者さんがはかどるらしい。" },
+  { when: () => currentWeather().key === "breeze", a: "風が気持ちいいね。", b: "商人さんが上機嫌だったよ。" },
+  { when: () => currentWeather().key === "rainbow", a: "見て、虹！", b: "いいことありそう！" },
+  { when: () => isNight(), a: "星がきれいだね。", b: "流れ星、見えるかな。" },
+  { when: () => isNight(), a: "そろそろ寝ようか。", b: "あしたもがんばろうね。" },
+  { when: () => state.built.house >= 20, a: "村もずいぶん大きくなったね。", b: "迷子になりそうだよ。" },
+  { when: () => (state.built.castle || 0) >= 1, a: "お城、近くで見た？", b: "見た見た！ てっぺんまで行ってみたいなあ。" },
+  { when: () => state.built.market >= 1, a: "市場で何か買った？", b: "きれいなリボンを買ったよ。" },
+  { when: () => (state.animals && state.animals.cow) >= 1, a: "牧場のうし、なでてきたよ。", b: "おとなしくてかわいいよね。" },
+  { when: () => friendList().length >= 1, a: "村長さんと親友なんだって？", b: "えへへ、まあね。" },
+];
+function gossipLine() {
+  const total = villagerTotal();
+  if (total < 2) return null;
+  const pool = GOSSIP.filter(g => !g.when || g.when());
+  const g = pool[Math.floor(Math.random() * pool.length)];
+  const i = Math.floor(Math.random() * total);
+  let j = Math.floor(Math.random() * (total - 1)); if (j >= i) j++; // 自分とは話さない
+  const A = personName(i), B = personName(j);
+  const fill = t => t.replace("{a}", A).replace("{b}", B)
+    .replace("{season}", currentSeason().name.replace(/^\S+\s*/, ""))
+    .replace("{house}", state.built.house).replace("{rank}", RANKS[state.rankIndex].name)
+    .replace("{village}", state.villageName || "この村");
+  return "🗣 " + A + "「" + fill(g.a) + "」 " + B + "「" + fill(g.b) + "」";
+}
 const CHATTER = [
   ["子ども", "きこりのおじさん、今日も早起きだね！"],
   ["きこり", "この森の木は、切っても切ってもまた生えてくるんだ。"],
@@ -2240,6 +2291,8 @@ function updateChatter() {
   const hol = currentHoliday();
   const pool = hol ? CHATTER.concat([hol.talk, hol.talk, hol.talk]) : CHATTER; // 行事中は行事の話題が多め
   let [who, text] = pool[Math.floor(Math.random() * pool.length)];
+  // 3割くらいは村人どうしのうわさ話（8.6）
+  if (state.built.house >= 1 && Math.random() < 0.3) { const g = gossipLine(); if (g) { addLog(g); return; } }
   const hc = Math.random() < 0.4 ? heroChatter() : null; // 4割くらいは仲間がしゃべる
   if (hc) [who, text] = hc;
   const line = text.replace("{rank}", RANKS[state.rankIndex].name).replace("{house}", state.built.house);
@@ -2279,6 +2332,7 @@ function renderJobs() {
   htmlOf("jobs").value = `
     <div>村人 ${villagerTotal()}人（のんびり中 ${villagersFree()}人${villagersAway() ? "・遠征中 " + villagersAway() + "人" : ""}）</div>
     ${rows}
+    ${lastJobNote ? `<div class="item-desc">${escapeHtml(lastJobNote)}</div>` : ""}
     <div class="job-tools">
       <button data-jobtool="auto">季節に合わせておまかせ</button>
       <button data-jobtool="clear">全員休む</button>
@@ -2507,17 +2561,57 @@ function renderPeople() {
   htmlOf("peopleSum").value = "👥 村のひとびと（" + total + "人）";
   if (!document.getElementById("peopleBox").open) return; // 閉じているときは一覧を作らない（軽くするため）
   const SHOW = 40; // 人数が多いときは、先頭の40人だけ表示
-  const rows = [];
-  for (let k = 0; k < Math.min(total, SHOW); k++) {
+  // 仕事ごとの絞りこみボタン（8.5）
+  const filters = [["all", "すべて"], ...JOBS.map(j => [j.key, j.name]), ["free", "🍵 のんびり"]];
+  const rows = [`<div class="people-filter">${filters.map(([key, label]) =>
+    `<button data-pf="${key}" class="${peopleFilter === key ? "active" : ""}">${label}</button>`).join("")}</div>`];
+  let shown = 0, matched = 0;
+  for (let k = 0; k < total; k++) {
+    if (peopleFilter !== "all" && personJob(k) !== peopleFilter) continue;
+    matched++;
+    if (shown >= SHOW) continue;
+    shown++;
     rows.push(`<div class="person-row"><b>${personName(k)}</b><span class="hearts">${bondHearts(k)}</span> <span class="item-desc">${personJobName(personJob(k))}</span><br><span class="item-desc">「${escapeHtml(personLine(k))}」</span></div>`);
   }
-  if (total > SHOW) rows.push(`<div class="item-desc">ほか ${total - SHOW}人がくらしています</div>`);
+  if (matched > SHOW) rows.push(`<div class="item-desc">ほか ${matched - SHOW}人がくらしています</div>`);
+  if (!matched) rows.push(`<div class="item-desc">この仕事の村人はいません</div>`);
   htmlOf("peopleList").value = rows.join("");
 }
 document.getElementById("greet").addEventListener("click", e => {
   if (e.target.closest("button[data-greet]")) { doGreet(); render(); }
 });
 document.getElementById("peopleBox").addEventListener("toggle", () => renderPeople());
+let peopleFilter = "all"; // 村人一覧の絞りこみ（"all" か 仕事のキー か "free"）
+document.getElementById("peopleList").addEventListener("click", e => {
+  const b = e.target.closest("button[data-pf]");
+  if (!b) return;
+  peopleFilter = b.dataset.pf;
+  renderPeople();
+});
+
+// 仕事を＋/−したときの、名前入りのひとこと（8.5）
+// 村人は仕事の欄の順に前から割り当てられるので、その仕事のいちばん後ろの人が対象になる
+function jobIndexEnd(k) {
+  let n = 0;
+  for (const j of JOBS) { n += state.jobs[j.key] || 0; if (j.key === k) return n; }
+  return n;
+}
+const JOB_JOIN = ["がんばります！", "まかせて！", "やってみるね。", "腕がなるなあ。"];
+function jobChangeNote(k, d, btn) {
+  const job = JOBS.find(j => j.key === k);
+  const jobName = job.name.replace(/^\S+\s*/, "");
+  const r = btn.getBoundingClientRect();
+  if (d > 0) {
+    const who = personName(jobIndexEnd(k) - 1);
+    floatText(r.left, r.top, who + "が" + jobName + "に");
+    lastJobNote = "🙋 " + who + "が" + jobName + "になった。「" + JOB_JOIN[Math.floor(Math.random() * JOB_JOIN.length)] + "」";
+  } else {
+    const who = personName(jobIndexEnd(k)); // へらしたあとの、ひとつ後ろ＝やめた人
+    floatText(r.left, r.top, who + "はひと休み");
+    lastJobNote = "🍵 " + who + "は" + jobName + "をやめて、ひと休み。";
+  }
+}
+let lastJobNote = ""; // 仕事の欄に出す、さいごのひとこと
 
 // 季節に合わせておまかせ：今いちばん伸ばしたい資源に多めに割り振る
 function autoAssignJobs() {
@@ -2544,6 +2638,8 @@ document.getElementById("jobs").addEventListener("click", e => {
     if (d > 0 && villagersFree() <= 0) return;   // 空いている村人がいない
     if (d < 0 && cur <= 0) return;
     state.jobs[k] = cur + d;
+    // だれがその仕事についたか／やめたかを、名前でひとこと（8.5）
+    jobChangeNote(k, d, b);
   } else if (b.dataset.jobtool === "auto") {
     autoAssignJobs();
     addLog("👥 村人たちが季節に合わせて仕事を分担した。");
