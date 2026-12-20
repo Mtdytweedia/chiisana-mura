@@ -257,6 +257,7 @@
   .guide details > summary { cursor: pointer; padding: 4px 0; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
+  .museum-room { padding: 6px 0; border-bottom: 1px dashed #e3d9c6; }
   .shelf { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
   .shelf-item { background: #f6efe0; border-radius: 8px; padding: 3px 8px; font-size: 13px; }
   .shelf-item.empty { color: #b9ab92; }
@@ -484,6 +485,12 @@
       <div id="codexList"></div>
     </details>
 
+    <h2>🏛 村の博物館</h2>
+    <details id="museumBox" class="legacy">
+      <summary id="museumSum"><b>🏛 博物館をのぞく</b></summary>
+      <div id="museum"></div>
+    </details>
+
     <h2>統計</h2>
     <details id="statsBox" class="legacy">
       <summary><b>📊 統計を見る</b></summary>
@@ -557,6 +564,7 @@
       </details>
 
       <details><summary><b>📜 記録タブ</b></summary>
+        <p>🏛 村の博物館では、宝物・記念品・珍品・魚・季節の飾り・思い出の品・親友の手作り品をまとめて眺められます。展示が多いほど来館者が増えます。建物カードの ℹ を押すと、その建物の小話が読めます。</p>
         <p>📅今週のお題（全部達成で🎖週の勲章・生産+1%）、🏮大祭（毎週、5つの準備をそろえると1時間 生産×3＋伝承+2）、📔日記（1日1ページ）、🗞週刊 村の新聞、🏛村の歩み（年表と今月のまとめ）、📸記念アルバム、実績、図鑑、統計（生産倍率の内訳つき）があります。</p>
       </details>
 
@@ -620,7 +628,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "8.9"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "9.0"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -774,6 +782,7 @@ function newState() {
               play: { slot: "", n: 0, done: false }, // 季節のあそび（季節ごとに1回）
               playMemo: {},      // 季節のあそびの思い出（季節ごとに完成させた回数。旅立っても残る）
               friendGiftDay: "", // 親友から贈り物をもらった日
+              handmade: {},      // 親友からもらった手作り品の記録（博物館に飾る。9.0）
               villagerBdayDay: "", // 村人の誕生日をお祝いした日（8.6）         // 村人ごとのなかよし度（おねがいをかなえた回数）     // あいさつ済みの時間帯（30分ごとに新しい村人が話しかけてくる）
               monument: 0,
               daily: { last: "", streak: 0 },
@@ -2046,6 +2055,8 @@ const ACHIEVEMENTS = [
   { key: "landq3",    name: "旅する語り部",   desc: "土地の物語を3つ完結させる",  check: () => QUESTS.filter(q => q.land && state.questsDone[q.key]).length >= 3 },
   { key: "decor12",   name: "四季の村",       desc: "季節の飾りを12種類すべて集める", check: () => decorCount() >= DECORS.length },
   { key: "riddle10",  name: "なぞとき名人",   desc: "旅人のなぞかけに10問正解する", check: () => (state.stats.riddlesRight || 0) >= 10 },
+  { key: "museum20",  name: "小さな博物館",   desc: "博物館の展示品を20点そろえる", check: () => museumCount() >= 20 },
+  { key: "museum50",  name: "村の誇り",       desc: "博物館の展示品を50点そろえる", check: () => museumCount() >= 50 },
   { key: "play4",     name: "四季のあそび名人", desc: "季節のあそびを4種類すべて完成させる", check: () => playMemoKinds() >= 4 },
   { key: "play20",    name: "あそびの達人",   desc: "季節のあそびを合計20回完成させる", check: () => (state.stats.seasonPlays || 0) >= 20 },
   { key: "bday1",     name: "おめでとう！",   desc: "仲間の誕生日をお祝いする",   check: () => Object.keys(state.birthdays).length >= 1 },
@@ -2157,7 +2168,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds, friendGiftDay: state.friendGiftDay, villagerBdayDay: state.villagerBdayDay, play: state.play, playMemo: state.playMemo,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds, friendGiftDay: state.friendGiftDay, handmade: state.handmade, villagerBdayDay: state.villagerBdayDay, play: state.play, playMemo: state.playMemo,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2528,6 +2539,8 @@ function takeFriendGift() {
   const key = keys.length ? keys[Math.floor(Math.random() * keys.length)] : "wood";
   const gift = { [key]: Math.max(100, Math.round(Math.max(rates[key] || 0, 0) * 600)) }; // 10分ぶん
   for (const k in gift) { state.res[k] += gift[k]; earn(k, gift[k]); }
+  if (!state.handmade) state.handmade = {};
+  state.handmade[item] = (state.handmade[item] || 0) + 1; // 博物館に飾る
   addLog("💞 親友の" + personName(who) + "から「" + item + "」をもらった！ そえて " + lootText(gift, "・"));
   sfx("coin"); vibrate([15, 20, 15]);
   const b = document.querySelector("#favor button[data-friend]");
@@ -4121,6 +4134,47 @@ document.getElementById("monument").addEventListener("click", e => {
 // =====================================================================
 //  統計
 // =====================================================================
+// =====================================================================
+//  村の博物館（9.0）
+//  これまで集めた宝物・記念品・珍品・魚・季節の飾り・思い出の品・手作り品を、
+//  ひとつの部屋にまとめて眺められます。展示品が多いほど来館者が増えます。
+// =====================================================================
+function museumRooms() {
+  const own = (list, has) => list.map(x => ({ name: x.name, has: has(x) }));
+  return [
+    { name: "💎 宝物の間", items: own(TREASURES, x => !!state.treasures[x.key]) },
+    { name: "🎁 行事の記念品", items: HOLIDAYS.map(h => ({ name: h.souvenir, has: !!(state.souvenirs || {})[h.key] })) },
+    { name: "🐪 キャラバンの珍品", items: own(CURIOS, x => !!(state.curios || {})[x.key]) },
+    { name: "🐟 魚の標本", items: own(FISH, x => !!(state.fishbook || {})[x.key]) },
+    { name: "🎀 季節の飾り", items: DECORS.map(d => ({ name: d.emoji + " " + d.name, has: !!(state.decor || {})[d.key] })) },
+    { name: "🗄 四季の思い出", items: Object.keys(PLAY_MEMOS).map(k => ({ name: PLAY_MEMOS[k], has: !!(state.playMemo || {})[k] })) },
+    { name: "💞 親友の手作り品", items: HANDMADE.map(n => ({ name: n, has: !!(state.handmade || {})[n] })) },
+  ];
+}
+function museumCount() { return museumRooms().reduce((a, r) => a + r.items.filter(x => x.has).length, 0); }
+function museumTotal() { return museumRooms().reduce((a, r) => a + r.items.length, 0); }
+// 今日の来館者数：展示品の数で決まり、日によって少しゆれる
+function museumVisitors() {
+  const n = museumCount();
+  if (!n) return 0;
+  const day = Math.floor(Date.now() / 86400000);
+  return Math.round(n * 12 * (0.8 + hash01(day * 31 + 7) * 0.4));
+}
+const MUSEUM_VOICES = ["「すごい！ 本物の宝物だ！」", "「この魚、こんなに大きいの？」", "「また来たいな」", "「村の歴史がよくわかるね」", "「手作りの品、あったかい感じがする」", "「次はなにが飾られるんだろう」"];
+function renderMuseum() {
+  const n = museumCount(), total = museumTotal();
+  htmlOf("museumSum").value = `<b>🏛 博物館をのぞく</b>（展示 ${n} / ${total}点・今日の来館者 ${museumVisitors()}人）`;
+  if (!document.getElementById("museumBox").open) return; // 開いているときだけ中身を作る
+  const voice = n ? MUSEUM_VOICES[Math.floor(Date.now() / 3600000) % MUSEUM_VOICES.length] : "まだ展示品がありません。宝物や記念品を集めると、ここに飾られます。";
+  htmlOf("museum").value = `<div class="item-desc">🧒 来館者の声：${voice}</div>` +
+    museumRooms().map(r => {
+      const got = r.items.filter(x => x.has).length;
+      return `<div class="museum-room"><div><b>${r.name}</b> <span class="item-desc">${got} / ${r.items.length}</span></div>
+        <div class="shelf">${r.items.map(x => x.has ? `<span class="shelf-item">${escapeHtml(x.name)}</span>` : `<span class="shelf-item empty">❔</span>`).join("")}</div></div>`;
+    }).join("");
+}
+document.getElementById("museumBox").addEventListener("toggle", () => renderMuseum());
+
 function renderStats() {
   if (!document.getElementById("statsBox").open) return; // 開いているときだけ描く
   const st = state.stats;
@@ -5093,6 +5147,7 @@ function render() {
   renderGoods();
   renderMonument();
   renderStats();
+  renderMuseum();
   renderResearch();
   renderDots();
   renderDaily();
