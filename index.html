@@ -192,7 +192,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "1.4"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "1.5"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -217,23 +217,29 @@ const RESOURCES = [
 // unlock: この条件を満たすと建物が表示されます（最初から出すなら null）。
 const BUILDINGS = [
   { key: "lumber", name: "きこり小屋", desc: "木を自動で集める",
-    cost: { wood: 10 }, growth: 1.15, produce: { wood: 0.5 }, unlock: null },
+    cost: { wood: 10 }, growth: 1.2, produce: { wood: 0.5 }, unlock: null },
   { key: "quarry", name: "石切り場", desc: "石を自動で掘る",
-    cost: { wood: 30 }, growth: 1.15, produce: { stone: 0.4 }, unlock: { wood: 20 } },
+    cost: { wood: 30 }, growth: 1.2, produce: { stone: 0.4 }, unlock: { wood: 20 } },
   { key: "farm", name: "畑", desc: "食料を育てる",
-    cost: { wood: 40, stone: 20 }, growth: 1.17, produce: { food: 0.5 }, unlock: { stone: 10 } },
+    cost: { wood: 40, stone: 20 }, growth: 1.22, produce: { food: 0.5 }, unlock: { stone: 10 } },
   { key: "house", name: "家", desc: "村人が増え、全体の生産が +10%",
-    cost: { wood: 80, stone: 50, food: 30 }, growth: 1.25, produce: {}, unlock: { food: 15 } },
+    cost: { wood: 80, stone: 50, food: 30 }, growth: 1.35, produce: {}, unlock: { food: 15 } },
   { key: "warehouse", name: "倉庫", desc: "留守の間に村が進む時間が +2時間（最大48時間）",
     cost: { wood: 200, stone: 150 }, growth: 1.5, produce: {}, unlock: { house: 1 } },
   { key: "market", name: "市場", desc: "食料を売って金貨を得る（食料 -1/秒、金貨 +0.5/秒）",
-    cost: { wood: 300, stone: 200 }, growth: 1.2, produce: { food: -1, gold: 0.5 }, unlock: { food: 100 } },
+    cost: { wood: 300, stone: 200 }, growth: 1.25, produce: { food: -1, gold: 0.5 }, unlock: { food: 100 } },
   { key: "mine", name: "鉱山", desc: "石と金貨をたくさん掘り出す",
-    cost: { stone: 1000, gold: 100 }, growth: 1.2, produce: { stone: 4, gold: 0.5 }, unlock: { gold: 30 } },
+    cost: { stone: 1000, gold: 100 }, growth: 1.25, produce: { stone: 4, gold: 0.5 }, unlock: { gold: 30 } },
   { key: "sawmill", name: "製材所", desc: "木を大量に生産",
-    cost: { wood: 3000, gold: 300 }, growth: 1.2, produce: { wood: 15 }, unlock: { gold: 150 } },
-  { key: "castle", name: "お城", desc: "村の象徴。全体の生産が 2倍",
-    cost: { wood: 50000, stone: 50000, gold: 5000 }, growth: 3, produce: {}, unlock: { gold: 2000 } },
+    cost: { wood: 3000, gold: 300 }, growth: 1.25, produce: { wood: 15 }, unlock: { gold: 150 } },
+  { key: "port", name: "港", desc: "遠くの国と交易して金貨を稼ぐ",
+    cost: { wood: 60000, stone: 30000, gold: 3000 }, growth: 1.25, produce: { gold: 5 }, unlock: { sawmill: 3 } },
+  { key: "castle", name: "お城", desc: "村の象徴。全体の生産が 1.5倍",
+    cost: { wood: 5000000, stone: 5000000, gold: 500000 }, growth: 12, produce: {}, unlock: { gold: 20000 } },
+  { key: "guild", name: "職人ギルド", desc: "腕ききの職人が木と石を大量に生産",
+    cost: { wood: 20000000, gold: 2000000 }, growth: 1.25, produce: { wood: 200, stone: 100 }, unlock: { castle: 1 } },
+  { key: "cathedral", name: "大聖堂", desc: "人々が集まる。全体の生産が 1.25倍",
+    cost: { stone: 50000000, gold: 5000000 }, growth: 10, produce: {}, unlock: { castle: 1 } },
 ];
 
 // ----- 改良（1回だけ買える強化） -----
@@ -253,6 +259,18 @@ const UPGRADES = [
     cost: { stone: 2000, gold: 200 }, effect: { type: "building", target: "market", mult: 2 }, unlock: { market: 5 } },
   { key: "saw2", name: "大のこぎり", desc: "きこり小屋と製材所の生産 ×3",
     cost: { wood: 20000, gold: 1000 }, effect: { type: "building", target: ["lumber", "sawmill"], mult: 3 }, unlock: { sawmill: 3 } },
+  { key: "rotation", name: "輪作", desc: "畑の生産 ×3",
+    cost: { food: 2000, gold: 300 }, effect: { type: "building", target: "farm", mult: 3 }, unlock: { farm: 15 } },
+  { key: "scale", name: "金の天秤", desc: "市場の生産 ×3",
+    cost: { gold: 2000 }, effect: { type: "building", target: "market", mult: 3 }, unlock: { market: 15 } },
+  { key: "blast", name: "火薬", desc: "石切り場と鉱山の生産 ×3",
+    cost: { stone: 20000, gold: 3000 }, effect: { type: "building", target: ["quarry", "mine"], mult: 3 }, unlock: { mine: 10 } },
+  { key: "lighthouse", name: "灯台", desc: "港の生産 ×2",
+    cost: { stone: 50000, gold: 10000 }, effect: { type: "building", target: "port", mult: 2 }, unlock: { port: 5 } },
+  { key: "goldaxe", name: "黄金の斧", desc: "タップで集まる量 ×10",
+    cost: { gold: 50000 }, effect: { type: "tap", mult: 10 }, unlock: { castle: 1 } },
+  { key: "guildseal", name: "ギルドの紋章", desc: "職人ギルドの生産 ×3",
+    cost: { gold: 20000000 }, effect: { type: "building", target: "guild", mult: 3 }, unlock: { guild: 5 } },
 ];
 
 // ----- 村の格（建物の合計数で上がる） -----
@@ -263,6 +281,9 @@ const RANKS = [
   { need: 50,  name: "村" },
   { need: 100, name: "町" },
   { need: 200, name: "城下町" },
+  { need: 300, name: "王都" },
+  { need: 500, name: "王国" },
+  { need: 1000, name: "伝説の国" },
 ];
 
 // =====================================================================
@@ -348,7 +369,8 @@ function costText(cost) {
 // 全体にかかる倍率（家とお城の効果）
 function globalMult() {
   let m = 1 + 0.1 * state.built.house;   // 家1軒につき +10%
-  m *= Math.pow(2, state.built.castle);  // お城1つにつき 2倍
+  m *= Math.pow(1.5, state.built.castle);  // お城1つにつき 1.5倍
+  m *= Math.pow(1.25, state.built.cathedral); // 大聖堂1つにつき 1.25倍
   if (boostActive()) m *= state.boost.mult; // イベント「豊作の祭り」中
   return m;
 }
@@ -712,8 +734,11 @@ function effectText(b) {
   if (b.key === "warehouse") {
     return "今の留守上限：" + offlineMaxHours() + "時間";
   }
+  if (b.key === "cathedral") {
+    return "1つで 全生産 ×1.25（今 ×" + globalMult().toFixed(2) + "）";
+  }
   if (b.key === "castle") {
-    return "1つで 全生産 ×2（今 ×" + globalMult().toFixed(2) + "）";
+    return "1つで 全生産 ×1.5（今 ×" + globalMult().toFixed(2) + "）";
   }
   const parts = [];
   for (const k in b.produce) {
