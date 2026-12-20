@@ -57,6 +57,9 @@
   .item-desc { font-size: 12px; color: #8a7a62; }
   .item-cost { font-size: 13px; }
   .count { float: right; font-weight: bold; }
+  .star-bar { height: 4px; background: #eee3cc; border-radius: 2px; margin: 3px 0 2px; overflow: hidden; max-width: 160px; }
+  .star-bar i { display: block; height: 100%; background: #e2b33c; border-radius: 2px; }
+  body.theme-dark .star-bar { background: #4a4236; }
   /* ランダムイベントのボタン（金色でゆらゆら） */
   #daily button { margin: 6px 0 0; }
   #mapBox { padding: 6px 8px; margin-bottom: 6px; }
@@ -613,7 +616,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "8.6"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "8.7"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -4940,6 +4943,18 @@ function htmlOf(id) {
 }
 let recCache = { time: 0, key: null }; // おすすめの計算結果をしばらく覚えておく
 
+// 名物の★が増えた建物カードを、2.5秒かけて金色の光から元に戻す（8.7）
+// （カードは何度も描き直されるので、CSSアニメではなく光の強さを毎回計算して付ける）
+const STAR_GLOW_MS = 2500;
+let starGlow = { key: null, at: 0 };
+function starGlowStyle(key) {
+  if (starGlow.key !== key || !settings.fx) return "";
+  const left = 1 - (Date.now() - starGlow.at) / STAR_GLOW_MS;
+  if (left <= 0) return "";
+  const a = (0.9 * left).toFixed(2);
+  return ` style="box-shadow: 0 0 ${Math.round(18 * left)}px rgba(240,190,50,${a}), 0 0 0 3px rgba(240,190,50,${a}) inset"`;
+}
+
 // ---------------------------------------------------------------------
 //  資源の数字の色ふわっ（7.5）
 //  前に描いたときの量と比べて、減っていたら赤、ふつうの生産より大きく
@@ -5006,6 +5021,15 @@ function render() {
     return ' <span class="stars">' + "★".repeat(starCount(b.key)) + "</span>" +
       (n ? '<span class="star-next">次の★まで ' + (n - state.built[b.key]) + "</span>" : "");
   };
+  // 次の★までのミニ進捗バー（8.7）。前の★の数から次の★の数までのうち、どこまで来たか
+  const starBar = b => {
+    if (!hasProduce(b)) return "";
+    const n = nextStar(b.key);
+    if (!n) return "";
+    const prev = [0, ...STAR_STEPS].filter(x => x <= state.built[b.key]).pop();
+    const pct = Math.floor((state.built[b.key] - prev) / (n - prev) * 100);
+    return `<div class="star-bar"><i style="width:${pct}%"></i></div>`;
+  };
   // まだ買えないときは「あと何秒」を出す
   const waitHtml = cost => canAfford(cost) ? ""
     : `<div class="item-wait">あと ${timeText(secondsToAfford(cost, rates))}</div>`;
@@ -5017,9 +5041,10 @@ function render() {
       const count = buyCount(b);
       const cost = bulkCost(b, count);
       return `
-        <button data-build="${b.key}" data-count="${count}" class="${b.key === rec ? "recommend" : ""}" ${canAfford(cost) ? "" : "disabled"}>
+        <button data-build="${b.key}" data-count="${count}" class="${b.key === rec ? "recommend" : ""}" ${canAfford(cost) ? "" : "disabled"}${starGlowStyle(b.key)}>
           <span class="count">${state.built[b.key]}</span>
           <div class="item-title">${state.renovated[b.key] ? "🏯 " + renovatedName(b) : b.name}${starText(b)}${badge(b.key)}</div>
+          ${starBar(b)}
           <div class="item-desc">${b.desc}</div>
           <div class="item-effect">${effectText(b)}</div>
           <div class="item-cost">${count > 1 ? "×" + count + "　" : ""}${costText(cost)}</div>
@@ -5131,7 +5156,8 @@ document.getElementById("buildings").addEventListener("click", e => {
   if (hasProduce(b) && starCount(b.key) > starsBefore) {
     const st = starCount(b.key);
     addLog("🌟「" + b.name + "」が " + state.built[b.key] + " に！ 村の名物になった（★" + st + "・この建物の生産 ×" + Math.pow(STAR_MULT, st).toFixed(2) + "）");
-    showBanner("🌟 " + b.name + " ★" + st);
+    showBanner("🌟 名物 " + b.name + " ★" + st + "！");
+    starGlow = { key: b.key, at: Date.now() }; // カードをしばらく金色に光らせる
   }
   debugLog("建設:", b.key, state.built[b.key]);
   checkNewThings(); render(); save();
