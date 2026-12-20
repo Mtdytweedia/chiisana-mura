@@ -259,6 +259,7 @@
   .guide details > summary { cursor: pointer; padding: 4px 0; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
+  .memo-row { padding: 4px 0; border-bottom: 1px dashed #e3d9c6; font-size: 13px; }
   .museum-room { padding: 6px 0; border-bottom: 1px dashed #e3d9c6; }
   .shelf { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
   .shelf-item { background: #f6efe0; border-radius: 8px; padding: 3px 8px; font-size: 13px; }
@@ -323,6 +324,11 @@
   <section class="tab" id="tab-build">
     <!-- 今の目標 -->
     <div id="goal"></div>
+    <!-- 村長の手帳：次にやるとよいことを3つ（9.3） -->
+    <details id="memoBox" class="legacy" style="margin-top:6px">
+      <summary id="memoSum"><b>📒 村長の手帳</b></summary>
+      <div id="memo"></div>
+    </details>
     <!-- 村の見取り図（タップで開閉） -->
     <details id="mapBox" class="legacy" open>
       <summary><b>🗺 村の様子</b></summary>
@@ -635,7 +641,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "9.2"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "9.3"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -4318,6 +4324,56 @@ const GOALS = [
   { text: "宝物を10種類すべて集める",           prog: () => [Object.keys(state.treasures).length, 10] },
   { text: "伝承ポイントを200にする",            prog: () => [state.legacy.points, 200] },
 ];
+// ---------------------------------------------------------------------
+//  村長の手帳（9.3）
+//  今の村の様子から「次にやるとよいこと」を集め、近いもの（すぐできそうなもの）
+//  から3つ選んで見せます。score が小さいほど上に出ます。
+// ---------------------------------------------------------------------
+function memoTips() {
+  const tips = [];
+  // 名物の★：あと少しで★が増える建物
+  BUILDINGS.filter(b => hasProduce(b) && state.built[b.key] > 0 && nextStar(b.key)).forEach(b => {
+    const left = nextStar(b.key) - state.built[b.key];
+    tips.push({ score: left * 2, text: `🌟「${b.name}」をあと ${left}軒で名物★${starCount(b.key) + 1}（生産×1.15）` });
+  });
+  // のんびり中の村人
+  const free = villagersFree();
+  if (state.built.house >= 1 && free >= 3) tips.push({ score: 3, text: `👥 のんびり中の村人が ${free}人。村人タブで仕事を割り振ろう` });
+  // おねがい
+  if (state.favor && !favorReady()) tips.push({ score: 6, text: `🙏 ${personName(state.favor.p)}のおねがい：${favorText(state.favor)}` });
+  // 親友まであと少しの人
+  const near = Object.keys(state.bonds || {}).map(Number).filter(i => state.bonds[i] >= 2 && state.bonds[i] < FRIEND_BOND)
+    .sort((a, b) => state.bonds[b] - state.bonds[a])[0];
+  if (near !== undefined) tips.push({ score: 8 + 2 * (FRIEND_BOND - state.bonds[near]), text: `💞 ${personName(near)}とは、あと ${FRIEND_BOND - state.bonds[near]}回おねがいをかなえると親友` });
+  // 特別展
+  if (state.exhibitWeek !== weekInfo().key) {
+    const k = EXHIBIT_NEED - exhibitCount();
+    tips.push(k <= 0 ? { score: 1, text: `🎪 今週の特別展「${exhibitRoom().name}」をひらける！（記録タブ）` }
+      : { score: 10 + k * 3, text: `🏛 今週の特別展「${exhibitRoom().name}」まで、あと ${k}点` });
+  }
+  // 季節のあそびの思い出
+  if (seasonPlayUnlocked() && playMemoKinds() < 4) {
+    const missing = Object.keys(PLAY_MEMOS).filter(k => !(state.playMemo || {})[k]).map(k => SEASONS.find(x => x.key === k).name);
+    tips.push({ score: 12, text: `🗄 思い出の棚：${missing.join("・")}の季節のあそびがまだ` });
+  }
+  // 旅立ち
+  if (!canJourney()) tips.push({ score: 20, text: "🏰 お城を建てると、旅立ち（伝承ポイント）ができるようになる" });
+  else {
+    const gain = pendingLegacy();
+    if (gain >= Math.max(5, state.legacy.points * 0.5)) tips.push({ score: 4, text: `🧭 いま旅立つと伝承ポイント +${fmt(gain)}（今は ${fmt(state.legacy.points)}点）。旅立ちどき！` });
+    else tips.push({ score: 25, text: `🧭 旅立つと伝承ポイント +${fmt(gain)}。今の半分（${fmt(Math.max(5, state.legacy.points * 0.5))}点）をこえたら旅立ちどき` });
+  }
+  return tips.sort((a, b) => a.score - b.score).slice(0, 3);
+}
+function renderMemo() {
+  const tips = memoTips();
+  htmlOf("memoSum").value = "<b>📒 村長の手帳</b>" + (tips.length ? "（" + escapeHtml(Array.from(tips[0].text).slice(0, 18).join("")) + "…）" : ""); // 絵文字を半分に切らないよう Array.from で1文字ずつ
+  if (!document.getElementById("memoBox").open) return;
+  htmlOf("memo").value = tips.length
+    ? tips.map((t, i) => `<div class="memo-row">${i + 1}. ${t.text}</div>`).join("")
+    : '<div class="item-desc">いまは特にありません。のんびり村をながめましょう</div>';
+}
+
 function renderGoal() {
   // 旅立ち後は、建物の目標（最初の方）は飛ばして、まだの目標から表示
   const g = GOALS.find(x => { const [a, b] = x.prog(); return a < b; });
@@ -5183,6 +5239,7 @@ function render() {
   renderRequests();
   renderTrade();
   renderGoal();
+  renderMemo();
   renderSynergies();
   renderAutoBackups();
   renderOmikuji();
