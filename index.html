@@ -247,13 +247,15 @@
   /* ---------- 設定：色テーマ「夜」（目にやさしい暗い色） ---------- */
   body.theme-dark { background: #1f1d1a; color: #ece6da; }
   body.theme-dark .top-bar { background: #1f1d1a; }
-  body.theme-dark .resources, body.theme-dark button, body.theme-dark .legacy, body.theme-dark #log,
+  body.theme-dark .resources, body.theme-dark button:not(.journey):not(#eventBtn), body.theme-dark .legacy, body.theme-dark #log,
   body.theme-dark #achBox, body.theme-dark .tabbar, body.theme-dark .tabbar button, body.theme-dark .welcome-card,
   body.theme-dark .news, body.theme-dark .goal, body.theme-dark .request.season-req, body.theme-dark .request.quest-card,
   body.theme-dark .todo-row, body.theme-dark .jump button, body.theme-dark .preview { background: #2d2a25 !important; color: #ece6da; border-color: #5a5246; }
-  body.theme-dark .tabbar button.active, body.theme-dark .todo-row.ready, body.theme-dark button.recommend { background: #3d3a2a !important; }
-  body.theme-dark .tap-row button { background: #4f6b3a !important; }
-  body.theme-dark .item-desc, body.theme-dark .res-name, body.theme-dark .ach, body.theme-dark .tabbar button span { color: #b8ab95; }
+  /* 上の「button:not(…)」より強くするため、同じく :not(#eventBtn) をつけている */
+  body.theme-dark .tabbar button.active:not(#eventBtn), body.theme-dark button.todo-row.ready:not(#eventBtn),
+  body.theme-dark button.recommend:not(#eventBtn) { background: #4a4530 !important; }
+  body.theme-dark .tap-row button:not(#eventBtn) { background: #4f6b3a !important; }
+  body.theme-dark .todo-st, body.theme-dark .item-desc, body.theme-dark .res-name, body.theme-dark .ach, body.theme-dark .tabbar button span { color: #b8ab95; }
   body.theme-dark .item-effect, body.theme-dark .res-rate { color: #9cc27a; }
   /* ---------- 設定：色テーマ「くっきり」（高コントラスト） ---------- */
   body.theme-hc { background: #fff; color: #000; }
@@ -552,7 +554,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "6.8"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "6.9"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -934,6 +936,11 @@ const RIDDLES = [
   { q: "お父さんがきらいな果物は？", a: ["パパイヤ", "リンゴ", "バナナ"] },
   { q: "白い服に赤いぼうし。火をつけると、だんだん小さくなるものは？", a: ["ろうそく", "ゆきだるま", "えんとつ"] },
   { q: "歯がたくさんあるのに、何も食べないものは？", a: ["くし", "ネコ", "イヌ"] },
+  { q: "いつも頭に雪をかぶっている、日本一高い山は？", a: ["富士山", "高尾山", "桜島"] },
+  { q: "1年の最後の夜に食べる「そば」は？", a: ["年越しそば", "ざるそば", "焼きそば"] },
+  { q: "にわには にわ、何がいる？", a: ["にわとり", "すずめ", "からす"] },
+  { q: "トラはトラでも、チーンと音を鳴らすトラは？", a: ["トライアングル", "トランプ", "トラック"] },
+  { q: "大きくなればなるほど、まわりが見えなくなるもの。なーんだ？", a: ["くらやみ", "山", "木"] },
 ];
 let riddleNow = null; // 今出しているなぞなぞ（保存しない）{ r, order }
 function riddleUnlocked() { return state.built.house >= 3; }
@@ -3810,22 +3817,27 @@ const TALKS = {
   hana: [
     { q: "ねえねえ、今年の畑には何を植えたらいいと思う？", a: [["カボチャ！", "大きいの育てるね。ハロウィンにも使えるし！"], ["ひまわり", "畑が黄色くなったら、きっとみんな笑顔になるね。"]] },
     { q: "雨がつづくと、作物が心配になっちゃう…", a: [["きっと大丈夫", "そうだよね。雨のあとは、ぐんと伸びるもん！"], ["いっしょに見に行こう", "ほんと？ ありがとう、心強いな。"]] },
+    { q: "とれたてのトマト、食べてみる？", a: [["いただきます！", "どう？ 太陽の味がするでしょ！"], ["あとで食べる", "じゃあ、いちばん赤いのをとっておくね。"]] },
   ],
   goro: [
     { q: "森の奥に、とんでもなくでかい木があってな。切るべきか迷ってる。", a: [["残しておこう", "…そうだな。あれは森の主だ。そっとしておこう。"], ["見に行きたい", "よし、今度案内してやる。腰をぬかすなよ。"]] },
     { q: "新しい斧を打ってもらったんだ。名前をつけてくれないか？", a: [["ドングリ号", "ドングリ号…！ 気に入った、今日からこいつはドングリ号だ。"], ["森切丸", "森切丸か、強そうだな！ ははは。"]] },
+    { q: "今朝、森でシカの親子を見たんだ。", a: [["見てみたい！", "しずかに歩けば、きっと会えるさ。"], ["そっとしておこう", "ああ。森はあいつらの家でもあるからな。"]] },
   ],
   rili: [
     { q: "ねえ、もうけたお金で何を買うのがいいと思う？", a: [["村のみんなにごちそう", "あら、太っ腹ね。でも…悪くないわ、そういうの。"], ["もっと仕入れる", "さすが、わかってる！ お金は回してこそよ。"]] },
     { q: "となり町の商人に、値切り勝負で負けちゃった…", a: [["次は勝てる", "…うん！ 次は負けないんだから！"], ["負けるのも勉強", "ふーん、たまにはいいこと言うじゃない。"]] },
+    { q: "わたし、いつか自分のお店を持ちたいの。", a: [["きっと持てる", "でしょ？ そのときは一番のお客さんにしてあげる！"], ["何のお店？", "ふふ、村のみんなが笑顔になるお菓子屋さん！"]] },
   ],
   mina: [
     { q: "星はどうして光るんだと思う？", a: [["燃えているから", "わたしもそう思う！ 遠い遠いところで、ずっと燃えているの。"], ["だれかが灯している", "すてきな考え…！ ノートに書いておくね。"]] },
     { q: "図書館の本、ぜんぶ読んだら何になれるかな？", a: [["大賢者", "大賢者…！ がんばる。あと3000冊くらいかな。"], ["村いちばんの物知り", "それなら、もうなれてるかも。えへへ。"]] },
+    { q: "1たす1は2。でも、粘土の玉1つと1つをくっつけたら…？", a: [["大きな1つ", "そう！ 数って、数え方しだいなの。おもしろいよね。"], ["やっぱり2", "うん、それも正解。どっちも考えられるのがいいところ！"]] },
   ],
   jin: [
     { q: "旅をしていると、帰る場所のありがたさがわかる。…この村はいい村だ。", a: [["ずっといていいよ", "…ありがとう。剣を置く日が来たら、ここに住もう。"], ["また旅の話を聞かせて", "ああ。北の氷の城の話でもしようか。"]] },
     { q: "若いころ、海でドラゴンを見たことがある。信じるか？", a: [["信じる", "ふっ、君はいいやつだな。"], ["まさか！", "はは、そう言うと思った。だが本当なんだ。"]] },
+    { q: "剣のけいこ、つきあってくれるか？", a: [["よろこんで", "いい目だ。まずは足の運びからだな。"], ["見ているだけで", "それもいい。見ることも、立派なけいこだ。"]] },
   ],
 };
 let talkNow = null; // 今の会話 { hero, topic }（保存しない）
