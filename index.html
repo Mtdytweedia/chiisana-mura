@@ -19,8 +19,8 @@
     -webkit-tap-highlight-color: transparent; /* タップ時の青い枠を消す */
   }
   main { max-width: 480px; margin: 0 auto; padding: 12px 12px 40px; }
-  h1 { font-size: 20px; margin: 4px 0; }
-  .rank { font-size: 13px; color: #8a7a62; }
+  h1 { font-size: 18px; margin: 2px 0; }
+  .rank { font-size: 12px; color: #8a7a62; line-height: 1.4; }
 
   /* 資源の表示欄 */
   /* 画面上部に固定する部分（スクロールしても資材が見える） */
@@ -30,11 +30,13 @@
     box-shadow: 0 4px 6px -4px rgba(0,0,0,0.15);
   }
   .resources {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 4px;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(66px, 1fr)); gap: 2px 4px;
     background: #fff; border-radius: 10px; padding: 6px 8px; margin: 4px 0 0;
   }
   .res-name { font-size: 13px; color: #8a7a62; }
-  .res-value { font-size: 18px; font-weight: bold; }
+  .res-value { font-size: 15px; font-weight: bold; white-space: nowrap; }
+  .res-name { font-size: 11px !important; }
+  .res-rate { font-size: 10px !important; white-space: nowrap; }
   .res-rate { font-size: 12px; color: #6b8e4e; }
 
   /* ボタン共通 */
@@ -198,9 +200,9 @@
     <div class="resources" id="resources"></div>
     <!-- ランダムイベントが起きたとき、ここにボタンが出ます -->
     <div id="event"></div>
-    <!-- 毎日のおくりもの -->
-    <div id="daily"></div>
   </div>
+  <!-- 毎日のおくりもの（固定枠の外に置き、画面上部を広く使えるようにする） -->
+  <div id="daily"></div>
 
   <!-- ===== タブ1：建設 ===== -->
   <section class="tab" id="tab-build">
@@ -354,7 +356,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "3.0"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "3.1"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -806,6 +808,7 @@ function isUnlocked(cond) {
 //  時間を進める
 // =====================================================================
 function advance(sec) {
+  if (!(sec > 0)) return; // 0秒やおかしな値のときは何もしない（0で割ってデータが壊れるのを防ぐ）
   const rates = ratesPerSec();
   // 市場の食料が足りない場合は、食料の量に合わせて市場の働きを弱める
   let marketRatio = 1;
@@ -1208,6 +1211,7 @@ function canJourney() { return state.built.castle >= 1; }
 
 function journey(landKey) {
   const gain = pendingLegacy();
+  if (state.expedition) addLog("🎒 遠征中の村人たちも、旅立ちに合わせて村に戻ってきた。");
   // 残すものを取っておく
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
@@ -1419,11 +1423,18 @@ function lootFor(hours) {
   return loot;
 }
 
+// 遠征がどこまで進んだか（0〜100）。古いセーブで出発時刻がないときは、元の時間から逆算する
+function expeditionPercent(e) {
+  const ex = EXPEDITIONS.find(x => x.key === e.key);
+  const start = e.start ?? (e.end - ex.hours * 3600 * 1000 / SPEED);
+  return Math.max(0, Math.min(100, Math.round((Date.now() - start) / (e.end - start) * 100)));
+}
 function startExpedition(key) {
   const ex = EXPEDITIONS.find(x => x.key === key);
   if (state.expedition || !ex.can() || villagersFree() < ex.people) return;
   const hours = ex.hours * (hasResearch("cartography") ? 0.75 : 1); // 研究「地図作り」で25%短く
-  state.expedition = { key, people: ex.people, end: Date.now() + hours * 3600 * 1000 / SPEED };
+  const dur = hours * 3600 * 1000 / SPEED;
+  state.expedition = { key, people: ex.people, start: Date.now(), end: Date.now() + dur };
   addLog("🎒 村人 " + ex.people + "人が「" + ex.name.replace("へ", "") + "」へ出発した。");
 }
 
@@ -1457,7 +1468,7 @@ function renderExpedition() {
     const left = (e.end - Date.now()) / 1000;
     html = left > 0
       ? `<div>${ex.name.replace("へ", "")}に遠征中（${e.people}人）　帰りまで あと ${timeText(left)}</div>
-         <div class="bar"><div style="width:${Math.round(100 - left / (ex.hours * 36 / SPEED))}%"></div></div>`
+         <div class="bar"><div style="width:${expeditionPercent(e)}%"></div></div>`
       : `<button data-exp="claim" class="journey">🎒 遠征隊が帰ってきた！ 戦利品を受け取る</button>`;
   } else {
     html = EXPEDITIONS.map(ex => {
@@ -1789,6 +1800,8 @@ document.getElementById("research").addEventListener("click", e => {
 //  村の名前
 // =====================================================================
 function renderName() {
+  const input = document.getElementById("nameInput");
+  if (document.activeElement !== input && !input.value) input.value = state.villageName; // 入力中は触らない
   // textContent を使うと、名前に記号が入っていても安全に表示できる
   document.getElementById("villageName").textContent = state.villageName || "ちいさな村";
 }
@@ -2315,6 +2328,9 @@ function load() {
     if (saved.daily) s.daily = saved.daily;
     Object.assign(s.goods, saved.goods);
     s.nextRequestAt = saved.nextRequestAt || 0;
+    // 万が一、数字が壊れていた（NaN や 無限大、保存で null になったもの）ら 0 に直す
+    const fix = obj => { for (const k in obj) if (typeof obj[k] !== "number" || !isFinite(obj[k])) obj[k] = 0; };
+    fix(s.res); fix(s.goods); fix(s.stats.earned); fix(s.stats.runEarned);
     state = s;
     return true;
   } catch (err) {
