@@ -223,6 +223,9 @@
   .wish { display: block; width: 100%; margin: 6px 0; text-align: left; background: #2f3a5c; color: #fff6d0; }
   .talk-q { margin-bottom: 4px; line-height: 1.5; }
   .talk-a { display: block; width: 100%; margin: 4px 0; text-align: left; background: #fff3d6; }
+  .todo-row { display: flex; justify-content: space-between; width: 100%; margin: 3px 0; padding: 8px 10px; font-size: 14px; background: #f4efe3; text-align: left; }
+  .todo-row.ready { background: #fff1c2; font-weight: bold; }
+  .todo-st { font-size: 12px; color: #6b5a40; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
   /* 説明をかくす（設定「カードを小さく」） */
@@ -309,20 +312,18 @@
 
   <!-- ===== タブ2：村人 ===== -->
   <section class="tab" id="tab-people" hidden>
-    <!-- よく使う順：時間で進むもの（遠征・依頼）→ 仕事 → たまに見るもの（折りたたみ） -->
-    <h2>遠征</h2>
+    <!-- 並び順：やることリスト → 時間で進むもの（遠征・依頼・釣り池・仲間・音楽会・おみくじ）→ ときどき見るもの（仕事・牧場） -->
+    <!-- やることリスト：時間で進むものの状態をまとめて表示。タップでその欄へ -->
+    <h2>📋 やることリスト</h2>
+    <div id="todo" class="legacy"></div>
+
+    <h2 id="p-exp">遠征</h2>
     <div id="expedition" class="legacy"></div>
 
-    <h2>依頼掲示板</h2>
+    <h2 id="p-req">依頼掲示板</h2>
     <div id="requests" class="legacy"></div>
 
-    <h2>村人の仕事</h2>
-    <div id="jobs" class="legacy"></div>
-
-    <h2>🐾 牧場</h2>
-    <div id="ranch" class="legacy"></div>
-
-    <h2>🎣 釣り池</h2>
+    <h2 id="p-pond">🎣 釣り池</h2>
     <div id="pond" class="legacy"></div>
     <!-- 図鑑は開いたままにできるよう、毎秒書きかわる欄とは分けておく -->
     <details id="fishBox" class="legacy fishbook">
@@ -330,18 +331,24 @@
       <div id="fishbook"></div>
     </details>
 
-    <h2>🎵 村の音楽会</h2>
-    <div id="concert" class="legacy"></div>
-
-    <h2>おみくじ</h2>
-    <div id="omikuji" class="legacy"></div>
-
-    <h2>仲間たち</h2>
+    <h2 id="p-hero">仲間たち</h2>
     <div id="talk" class="legacy"></div>
     <details id="heroBox" class="legacy" open>
       <summary id="heroSummary"></summary>
       <div id="heroes"></div>
     </details>
+
+    <h2 id="p-concert">🎵 村の音楽会</h2>
+    <div id="concert" class="legacy"></div>
+
+    <h2 id="p-omikuji">おみくじ</h2>
+    <div id="omikuji" class="legacy"></div>
+
+    <h2 id="p-jobs">村人の仕事</h2>
+    <div id="jobs" class="legacy"></div>
+
+    <h2 id="p-ranch">🐾 牧場</h2>
+    <div id="ranch" class="legacy"></div>
   </section>
 
   <!-- ===== タブ3：記録 ===== -->
@@ -491,7 +498,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "5.6"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "5.7"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -1533,9 +1540,7 @@ document.getElementById("compactBtn").addEventListener("click", () => {
 document.getElementById("jumpNav").addEventListener("click", e => {
   const b = e.target.closest("button[data-jump]");
   if (!b) return;
-  const target = document.getElementById(b.dataset.jump);
-  const barH = document.querySelector(".top-bar").offsetHeight;
-  window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - barH - 8, behavior: "smooth" });
+  scrollToHeading(b.dataset.jump);
 });
 document.getElementById("fxBtn").addEventListener("click", () => {
   settings.fx = !settings.fx; saveSettings(); renderSettings();
@@ -3248,6 +3253,71 @@ function giveHeroExp(amount, reason, only) {
   });
 }
 // ---------------------------------------------------------------------
+//  やることリスト（村人タブのいちばん上）
+//  時間で進むものの「今の状態」を1行ずつまとめ、タップでその欄へ移動します。
+//  ready: true のものは「今できる」ので目立たせる。
+// ---------------------------------------------------------------------
+function todoItems() {
+  const items = [];
+  // 毎秒書きかわるとボタンが押しにくくなるので、ここでは「分」単位で表示する
+  const left = sec => "あと " + coarseTime(sec);
+  // 遠征
+  const e = state.expedition;
+  if (e) items.push({ name: "🎒 遠征", goto: "p-exp", ready: Date.now() >= e.end, text: Date.now() >= e.end ? "帰ってきた！" : left((e.end - Date.now()) / 1000) });
+  else items.push({ name: "🎒 遠征", goto: "p-exp", ready: villagersFree() >= 2, text: villagersFree() >= 2 ? "出発できる" : "村人が足りない" });
+  // 依頼（季節の依頼もふくむ）
+  const okReq = state.requests.filter(r => state.res[r.key] >= r.amount).length;
+  const sr = state.seasonReq, srOk = sr && !sr.done && state.res[sr.key] >= sr.amount;
+  items.push({ name: "📮 依頼", goto: "p-req", ready: okReq > 0 || !!srOk,
+    text: (okReq + (srOk ? 1 : 0)) > 0 ? "届けられる " + (okReq + (srOk ? 1 : 0)) + "件" : state.requests.length + "件 受付中" });
+  if (pondUnlocked()) {
+    const n = pondStock();
+    items.push({ name: "🎣 釣り池", goto: "p-pond", ready: n >= POND_MAX, text: n + "/" + POND_MAX + "匹" + (n >= POND_MAX ? "（いっぱい）" : "") });
+  }
+  if (Object.keys(state.heroes).length) {
+    const w = talkWait();
+    items.push({ name: "💬 おしゃべり", goto: "p-hero", ready: w <= 0, text: w <= 0 ? "話しかけられている" : left(w) });
+  }
+  if (concertUnlocked()) {
+    const w = concertWait();
+    items.push({ name: "🎵 音楽会", goto: "p-concert", ready: w <= 0, text: w <= 0 ? "開ける" : left(w) });
+  }
+  if (state.built.market >= 1) {
+    const w = omikujiReadyIn();
+    items.push({ name: "⛩ おみくじ", goto: "p-omikuji", ready: false, text: w <= 0 ? "引ける" : left(w) });
+    updateCaravan();
+    const c = state.caravan;
+    const deals = c ? c.deals.filter(d => !d.done).length + (c.curio && !c.curioDone ? 1 : 0) : 0;
+    items.push({ name: "🐪 キャラバン", goto: "h-trade", tab: "build", ready: false,
+      text: (deals ? "品物 " + deals + "つ・" : "売り切れ・") + "入れかえまで " + coarseTime(secToNextCaravan()) });
+  }
+  return items;
+}
+// 「1時間5分」「12分」のように分まで（1分未満は「まもなく」）
+function coarseTime(sec) {
+  const m = Math.ceil(sec / 60);
+  if (sec < 60) return "1分以内";
+  return m >= 60 ? Math.floor(m / 60) + "時間" + (m % 60) + "分" : m + "分";
+}
+function renderTodo() {
+  htmlOf("todo").value = todoItems().map(x =>
+    `<button class="todo-row${x.ready ? " ready" : ""}" data-goto="${x.goto}" ${x.tab ? `data-tab-to="${x.tab}"` : ""}>
+      <span>${x.name}</span><span class="todo-st">${x.ready ? "✨ " : ""}${x.text}</span></button>`).join("");
+}
+// 指定した見出しへスクロール（上の固定欄に隠れないように）
+function scrollToHeading(id) {
+  const target = document.getElementById(id);
+  const barH = document.querySelector(".top-bar").offsetHeight;
+  window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - barH - 8, behavior: "smooth" });
+}
+document.getElementById("todo").addEventListener("click", e => {
+  const b = e.target.closest("button[data-goto]");
+  if (!b) return;
+  if (b.dataset.tabTo) document.querySelector(`#tabbar [data-tab="${b.dataset.tabTo}"]`).click(); // 別のタブへ
+  setTimeout(() => scrollToHeading(b.dataset.goto), 50); // タブが切りかわってから
+});
+
+// ---------------------------------------------------------------------
 //  仲間とおしゃべり（2時間に1回）
 //  仲間のだれかが話しかけてきます。返事を2つから選ぶと、その仲間の経験と
 //  ちょっとしたおみやげがもらえます。どちらを選んでも損はしません（返事が変わるだけ）。
@@ -3731,6 +3801,7 @@ function render() {
   renderLegacy();
   renderWeekly();
   renderTalk();
+  renderTodo();
   renderChronicle();
   renderConcert();
   renderPond();
