@@ -93,6 +93,7 @@
   .trade-row button.on { background: #6b8e4e; color: #fff; font-weight: bold; }
   #requests button, #trade .job-tools button { background: #e8e0cf; }
   #requests button:first-child:not(:disabled) { background: #6b8e4e; color: #fff; font-weight: bold; }
+  #research button { background: #f5f1e8; }
   #expedition button:not(.journey) { background: #f5f1e8; }
   .job-row { display: grid; grid-template-columns: 1fr 44px 44px; gap: 6px; align-items: center; margin-top: 6px; }
   .job-row button, .job-tools button { margin: 0; text-align: center; background: #e8e0cf; padding: 8px; }
@@ -215,6 +216,9 @@
     <div id="upgrades"></div>
     <div id="upgradePreview"></div>
 
+    <h2>研究</h2>
+    <div id="research" class="legacy"></div>
+
     <h2>交易所</h2>
     <div id="trade" class="legacy"></div>
   </section>
@@ -299,7 +303,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "2.3"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "2.4"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -316,6 +320,7 @@ const RESOURCES = [
   { key: "stone", name: "🪨 石" },
   { key: "food",  name: "🌾 食料" },
   { key: "gold",  name: "🪙 金貨" },
+  { key: "knowledge", name: "📚 知識" },
 ];
 
 // ----- 建物の一覧 -----
@@ -339,6 +344,8 @@ const BUILDINGS = [
     cost: { stone: 1000, gold: 100 }, growth: 1.25, produce: { stone: 4, gold: 0.5 }, unlock: { gold: 30 } },
   { key: "sawmill", name: "製材所", desc: "木を大量に生産",
     cost: { wood: 3000, gold: 300 }, growth: 1.25, produce: { wood: 15 }, unlock: { gold: 150 } },
+  { key: "library", name: "図書館", desc: "知識を集める。知識で「研究」ができる",
+    cost: { wood: 5000, stone: 3000, gold: 500 }, growth: 1.3, produce: { knowledge: 0.1 }, unlock: { house: 10 } },
   { key: "port", name: "港", desc: "遠くの国と交易して金貨を稼ぐ",
     cost: { wood: 60000, stone: 30000, gold: 3000 }, growth: 1.25, produce: { gold: 5 }, unlock: { sawmill: 3 } },
   { key: "castle", name: "お城", desc: "村の象徴。全体の生産が 1.5倍",
@@ -406,7 +413,8 @@ function newState() {
               jobs: {},
               expedition: null,  // 出かけている遠征（例：{ key: "forest", end: 時刻 }）
               treasures: {},
-              requests: [], nextRequestAt: 0 }; // 依頼掲示板   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              requests: [], nextRequestAt: 0, // 依頼掲示板
+              research: {} };                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -484,7 +492,7 @@ function costText(cost) {
 
 // 全体にかかる倍率（家とお城の効果）
 function globalMult() {
-  let m = 1 + 0.1 * state.built.house;   // 家1軒につき +10%
+  let m = 1 + (hasResearch("architecture") ? 0.15 : 0.1) * state.built.house; // 家1軒につき +10%（建築学で +15%）
   m *= Math.pow(1.5, state.built.castle);  // お城1つにつき 1.5倍
   m *= Math.pow(1.25, state.built.cathedral); // 大聖堂1つにつき 1.25倍
   m *= achievementMult();                   // 実績1つにつき +2%
@@ -497,6 +505,9 @@ function globalMult() {
 // ある建物にかかる改良の倍率
 function buildingMult(key) {
   let m = 1;
+  if (key === "farm" && hasResearch("rotation2")) m *= 2;     // 研究「輪作の知恵」
+  if (key === "market" && hasResearch("alchemy")) m *= 2;     // 研究「錬金術」
+  if (key === "library" && hasResearch("printing")) m *= 3;   // 研究「印刷術」
   UPGRADES.forEach(u => {
     if (!state.upgrades[u.key] || u.effect.type !== "building") return;
     const targets = [].concat(u.effect.target); // 1つでも配列でも扱えるようにする
@@ -548,7 +559,11 @@ function secToNextSeason() {
   const next = new Date(d); next.setHours(h - (h % 6) + 6, 0, 0, 0);
   return (next - d) / 1000;
 }
-function seasonMult(key) { return currentSeason().mult[key] ?? 1; }
+function seasonMult(key) {
+  const m = currentSeason().mult[key] ?? 1;
+  // 研究「天文学」：季節のプラス効果が1.5倍（マイナスはそのまま）
+  return (m > 1 && hasResearch("astronomy")) ? 1 + (m - 1) * 1.5 : m;
+}
 
 let lastSeasonKey = null;
 function checkSeason() {
@@ -865,6 +880,7 @@ const ACHIEVEMENTS = [
   { key: "treasureAll", name: "伝説の収集家", desc: "宝物をすべて集める",       check: () => Object.keys(state.treasures).length >= TREASURES.length },
   { key: "req10",     name: "頼れる村",       desc: "依頼を10件届ける",         check: () => (state.stats.requests || 0) >= 10 },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
+  { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
 ];
 
@@ -919,14 +935,14 @@ const PERKS = [
   { need: 5, name: "職人の血筋",   desc: "建物の値段 -10%" },
 ];
 function hasPerk(n) { return state.legacy.journeys >= n; }
-function costDiscount() { return hasPerk(5) ? 0.9 : 1; }
+function costDiscount() { return (hasPerk(5) ? 0.9 : 1) * (hasResearch("survey") ? 0.95 : 1); }
 
 // 今旅立つと、もらえる伝承ポイント
 // 稼いだ量（価値の合計）の3乗根。たくさん稼ぐほど増えるが、増え方はだんだんゆるやかになる
 function pendingLegacy() {
   let v = 0;
   for (const k in state.stats.runEarned) v += state.stats.runEarned[k] * VALUE_WEIGHT[k];
-  return Math.floor(Math.cbrt(v / LEGACY_DIVISOR));
+  return Math.floor(Math.cbrt(v / LEGACY_DIVISOR) * (hasResearch("philosophy") ? 1.25 : 1));
 }
 function canJourney() { return state.built.castle >= 1; }
 
@@ -1033,6 +1049,7 @@ const JOBS = [
   { key: "stone", name: "⛏ 石工",   rate: 0.08, desc: "石の生産 +8%/人" },
   { key: "food",  name: "🌾 農夫",   rate: 0.08, desc: "食料の生産 +8%/人" },
   { key: "gold",  name: "🪙 商人",   rate: 0.05, desc: "金貨の生産 +5%/人" },
+  { key: "knowledge", name: "📚 学者", rate: 0.1, desc: "知識の生産 +10%/人" },
 ];
 function villagerTotal() { return 2 + 2 * state.built.house; }
 function villagersAssigned() { return JOBS.reduce((a, j) => a + (state.jobs[j.key] || 0), 0); }
@@ -1139,7 +1156,8 @@ function lootFor(hours) {
 function startExpedition(key) {
   const ex = EXPEDITIONS.find(x => x.key === key);
   if (state.expedition || !ex.can() || villagersFree() < ex.people) return;
-  state.expedition = { key, people: ex.people, end: Date.now() + ex.hours * 3600 * 1000 / SPEED };
+  const hours = ex.hours * (hasResearch("cartography") ? 0.75 : 1); // 研究「地図作り」で25%短く
+  state.expedition = { key, people: ex.people, end: Date.now() + hours * 3600 * 1000 / SPEED };
   addLog("🎒 村人 " + ex.people + "人が「" + ex.name.replace("へ", "") + "」へ出発した。");
 }
 
@@ -1297,6 +1315,7 @@ const REQUEST_REASONS = {
   wood:  ["冬に備えて薪がほしい", "新しい橋をかけたい", "子どもたちに木馬を作りたい"],
   stone: ["井戸を直したい", "広場に石像を建てたい", "かまどを作り直したい"],
   food:  ["お祭りのごちそうを作りたい", "旅人にふるまいたい", "保存食を作りたい"],
+  knowledge: ["子どもたちに読み書きを教えたい", "古い文字を読み解きたい", "星の動きを記録したい"],
   gold:  ["新しい鐘を買いたい", "遠くの町から薬を取り寄せたい", "学校を開きたい"],
 };
 
@@ -1388,11 +1407,11 @@ document.getElementById("requests").addEventListener("click", e => {
 //  交易所（市場を建てると使える）
 //  資源を別の資源に交換します。手数料として価値の25%が引かれます。
 // =====================================================================
-const TRADE_FEE = 0.25;
+function tradeFee() { return hasResearch("tradelore") ? 0.1 : 0.25; } // 研究「交易の知識」で10%に
 let tradeFrom = "wood", tradeTo = "gold";
 
 function tradeResult(amount) {
-  return amount * VALUE_WEIGHT[tradeFrom] / VALUE_WEIGHT[tradeTo] * (1 - TRADE_FEE);
+  return amount * VALUE_WEIGHT[tradeFrom] / VALUE_WEIGHT[tradeTo] * (1 - tradeFee());
 }
 function doTrade(ratio) {
   if (tradeFrom === tradeTo) return;
@@ -1406,7 +1425,7 @@ function doTrade(ratio) {
 }
 function renderTrade() {
   if (state.built.market < 1) { htmlOf("trade").value = '<div class="item-desc">🔒 市場を建てると使えます</div>'; return; }
-  const btns = (side, cur) => RESOURCES.map(r =>
+  const btns = (side, cur) => RESOURCES.filter(r => r.key !== "knowledge").map(r =>
     `<button data-trade-${side}="${r.key}" class="${r.key === cur ? "on" : ""}">${r.name}</button>`).join("");
   const a10 = Math.floor(state.res[tradeFrom] * 0.1), a50 = Math.floor(state.res[tradeFrom] * 0.5);
   htmlOf("trade").value = `
@@ -1417,7 +1436,7 @@ function renderTrade() {
       <button data-trade-go="0.1">10%を交換<span class="event-sub">${fmt(a10)} → ${fmt(tradeResult(a10))}</span></button>
       <button data-trade-go="0.5">50%を交換<span class="event-sub">${fmt(a50)} → ${fmt(tradeResult(a50))}</span></button>
     </div>`}
-    <div class="ach">手数料 ${TRADE_FEE * 100}%。金貨1枚＝木10本＝石や食料6.7個 くらいの値打ちです</div>`;
+    <div class="ach">手数料 ${tradeFee() * 100}%。金貨1枚＝木10本＝石や食料6.7個 くらいの値打ちです</div>`;
 }
 document.getElementById("trade").addEventListener("click", e => {
   const b = e.target.closest("button");
@@ -1426,6 +1445,60 @@ document.getElementById("trade").addEventListener("click", e => {
   else if (b.dataset.tradeTo) tradeTo = b.dataset.tradeTo;
   else if (b.dataset.tradeGo) { doTrade(Number(b.dataset.tradeGo)); pop(b); vibrate(15); save(); }
   render();
+});
+
+
+// =====================================================================
+//  研究
+//  図書館で集めた「知識」を使って、技術を研究します。
+//  need に書かれた研究を先に終えると、次の研究ができるようになります。
+//  研究の効果は、旅立ち（転生）するとリセットされます。
+// =====================================================================
+const RESEARCH = [
+  { key: "survey",       name: "測量術",     cost: 10,    need: null,           desc: "建物の値段 -5%" },
+  { key: "rotation2",    name: "輪作の知恵", cost: 30,    need: "survey",       desc: "畑の生産 ×2" },
+  { key: "tradelore",    name: "交易の知識", cost: 50,    need: "survey",       desc: "交易所の手数料 25% → 10%" },
+  { key: "cartography",  name: "地図作り",   cost: 100,   need: "tradelore",    desc: "遠征の時間 -25%" },
+  { key: "astronomy",    name: "天文学",     cost: 200,   need: "rotation2",    desc: "季節のプラス効果が1.5倍" },
+  { key: "architecture", name: "建築学",     cost: 500,   need: "astronomy",    desc: "家1軒の効果 +10% → +15%" },
+  { key: "alchemy",      name: "錬金術",     cost: 1000,  need: "cartography",  desc: "市場の生産 ×2" },
+  { key: "printing",     name: "印刷術",     cost: 3000,  need: "architecture", desc: "図書館の生産 ×3" },
+  { key: "philosophy",   name: "哲学",       cost: 10000, need: "printing",     desc: "旅立ちでもらえる伝承ポイント +25%" },
+];
+function hasResearch(key) { return !!(state.research && state.research[key]); }
+
+function doResearch(key) {
+  const r = RESEARCH.find(x => x.key === key);
+  if (hasResearch(key) || (r.need && !hasResearch(r.need)) || state.res.knowledge < r.cost) return;
+  state.res.knowledge -= r.cost;
+  state.research[key] = true;
+  addLog("🔬 研究「" + r.name + "」が完成した！ " + r.desc);
+  flash(); vibrate([20, 30, 20]);
+}
+
+function renderResearch() {
+  if (state.built.library < 1 && !Object.keys(state.research).length) {
+    htmlOf("research").value = '<div class="item-desc">🔒 図書館を建てると研究できます（図書館は家10軒で登場）</div>';
+    return;
+  }
+  htmlOf("research").value = RESEARCH.map(r => {
+    if (hasResearch(r.key)) return `<div class="ach done">✅ <b>${r.name}</b>　${r.desc}</div>`;
+    if (r.need && !hasResearch(r.need)) {
+      const needName = RESEARCH.find(x => x.key === r.need).name;
+      return `<div class="ach">🔒 <b>${r.name}</b>　（先に「${needName}」）</div>`;
+    }
+    const ok = state.res.knowledge >= r.cost;
+    return `<button data-research="${r.key}" ${ok ? "" : "disabled"}>
+      <div class="item-title">🔬 ${r.name}</div>
+      <div class="item-desc">${r.desc}</div>
+      <div class="item-cost">📚 知識 ${fmt(r.cost)}</div></button>`;
+  }).join("");
+}
+document.getElementById("research").addEventListener("click", e => {
+  const b = e.target.closest("button[data-research]");
+  if (!b) return;
+  doResearch(b.dataset.research);
+  checkNewThings(); render(); save();
 });
 
 // 初めて見えるようになった建物・改良を知らせる
@@ -1455,7 +1528,7 @@ function checkNewThings() {
 
 // 資源ごとの「価値の重み」。おすすめを選ぶとき、木1個と金貨1個を同じに扱わないため。
 // 数字を変えると、おすすめの選ばれ方が変わります。
-const VALUE_WEIGHT = { wood: 1, stone: 1.5, food: 1.5, gold: 10 };
+const VALUE_WEIGHT = { wood: 1, stone: 1.5, food: 1.5, gold: 10, knowledge: 20 };
 // 改良で「タップの量」が増える価値を計算するとき、1秒に何回タップする想定か
 const TAPS_PER_SEC = 0.5;
 
@@ -1665,6 +1738,7 @@ function render() {
   renderJobs();
   renderRequests();
   renderTrade();
+  renderResearch();
   renderDots();
   renderExpedition();
   renderAchievements();
@@ -1789,6 +1863,7 @@ function load() {
     s.expedition = saved.expedition || null;
     Object.assign(s.treasures, saved.treasures);
     s.requests = saved.requests || [];
+    Object.assign(s.research, saved.research);
     s.nextRequestAt = saved.nextRequestAt || 0;
     state = s;
     return true;
