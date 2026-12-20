@@ -525,6 +525,10 @@ const RESOURCES = [
   { key: "gold",  name: "🪙 金貨" },
   { key: "knowledge", name: "📚 知識" },
 ];
+// 資源の名前（例：resName("wood") → "🪵 木"）。いろいろな場所で使うので1か所にまとめておく
+function resName(key) { return RESOURCES.find(r => r.key === key).name; }
+// もらった資源の一覧を文章にする（例：{ wood: 10, gold: 2 } → "🪵 木 +10、🪙 金貨 +2"）
+function lootText(loot, sep = "、") { return Object.keys(loot).map(k => resName(k) + " +" + fmt(loot[k])).join(sep); }
 
 // ----- 建物の一覧 -----
 // cost: 1つ目の値段。買うたびに growth 倍ずつ高くなります。
@@ -833,7 +837,7 @@ function claimPond() {
     state.fishbook[f.key] = (state.fishbook[f.key] || 0) + 1;
   }
   for (const k in got) { state.res[k] += got[k]; earn(k, got[k]); }
-  addLog("🎣 釣り池から " + n + " 匹引き上げた。" + Object.keys(got).map(k => resName(k) + " +" + fmt(got[k])).join("・") +
+  addLog("🎣 釣り池から " + n + " 匹引き上げた。" + lootText(got, "・") +
     (names.length ? "　はじめて：" + names.join("、") : ""));
   sfx("coin"); vibrate(20);
 }
@@ -1319,8 +1323,7 @@ function claimHolidayGift() {
   state.holidayGifts[holidayGiftKey(h)] = true;
   const loot = lootFor(1);
   for (const k in loot) { state.res[k] += loot[k]; earn(k, loot[k]); }
-  let msg = h.name + "のおくりもの：" + Object.keys(loot).map(k =>
-    RESOURCES.find(r => r.key === k).name + " +" + fmt(loot[k])).join("、");
+  let msg = h.name + "のおくりもの：" + lootText(loot);
   if (!state.souvenirs[h.key]) {
     state.souvenirs[h.key] = true;
     msg += "　記念品「" + h.souvenir + "」をもらった！（生産 +2%）";
@@ -2122,8 +2125,7 @@ function claimExpedition() {
   const loot = lootFor(ex.lootHours);
   for (const k in loot) { loot[k] *= heroLootMult(); state.res[k] += loot[k]; earn(k, loot[k]); } // ジンがいると増える
   giveHeroExp({ forest: 10, mountain: 40, sea: 150 }[ex.key], "遠征");
-  let msg = "🎒 遠征隊が帰ってきた！ " + Object.keys(loot).map(k =>
-    RESOURCES.find(r => r.key === k).name + " +" + fmt(loot[k])).join("、");
+  let msg = "🎒 遠征隊が帰ってきた！ " + lootText(loot);
   // 宝物の抽選（まだ持っていないものから）
   const notYet = TREASURES.filter(t => !state.treasures[t.key]);
   const chance = ex.chance + (state.heroes.jin ? 0.02 * heroLevel("jin") : 0); // ジンのレベルで宝物が出やすく
@@ -2714,7 +2716,7 @@ function updateRequests() {
 
 function rewardText(rw) {
   return rw.type === "res"
-    ? RESOURCES.find(r => r.key === rw.key).name + " " + fmt(rw.amount)
+    ? resName(rw.key) + " " + fmt(rw.amount)
     : "🎆 祭り（生産 ×2 を" + rw.minutes + "分）";
 }
 
@@ -2782,7 +2784,7 @@ function seasonRequestHtml() {
   if (r.done) return `<div class="request season-req"><div><b>${def.who}</b>「ありがとう！ 次の季節もよろしくね」</div>
     <div class="item-wait">次の季節の依頼まで あと ${timeText(secToNextSeason())}</div></div>`;
   const ok = state.res[r.key] >= r.amount;
-  const name = RESOURCES.find(x => x.key === r.key).name;
+  const name = resName(r.key);
   return `<div class="request season-req">
     <div><b>${def.who}</b>「${def.reason}」<span class="badge">季節限定</span></div>
     <div class="item-cost">届ける：${name} ${fmt(r.amount)}${ok ? "" : `（あと ${fmt(r.amount - state.res[r.key])}）`}</div>
@@ -2795,7 +2797,7 @@ function renderRequests() {
   updateSeasonRequest();
   const list = state.requests.map((r, i) => {
     const ok = state.res[r.key] >= r.amount;
-    const name = RESOURCES.find(x => x.key === r.key).name;
+    const name = resName(r.key);
     return `<div class="request">
       <div><b>${r.who}</b>「${r.reason}」</div>
       <div class="item-cost">届ける：${name} ${fmt(r.amount)}${ok ? "" : `（あと ${fmt(r.amount - state.res[r.key])}）`}</div>
@@ -2837,8 +2839,8 @@ function doTrade(ratio) {
   const got = tradeResult(amount);
   state.res[tradeFrom] -= amount;
   state.res[tradeTo] += got;
-  addLog("⚖ 交易所で " + RESOURCES.find(r => r.key === tradeFrom).name + " " + fmt(amount) +
-         " を " + RESOURCES.find(r => r.key === tradeTo).name + " " + fmt(got) + " に交換した。");
+  addLog("⚖ 交易所で " + resName(tradeFrom) + " " + fmt(amount) +
+         " を " + resName(tradeTo) + " " + fmt(got) + " に交換した。");
 }
 // =====================================================================
 //  キャラバンの定期便
@@ -2901,7 +2903,6 @@ function buyCurio() {
   addLog("🐪 珍品「" + cu.name + "」を手に入れた！ 珍品の棚に飾った（" + curioCount() + "/" + CURIOS.length + "・生産 +" + curioCount() + "%）");
   showBanner(cu.name + " を手に入れた！"); sfx("upgrade"); flash(); vibrate([20, 30, 20]);
 }
-function resName(key) { return RESOURCES.find(r => r.key === key).name; }
 function renderCaravan() {
   if (state.built.market < 1) { htmlOf("caravan").value = '<div class="item-desc">🔒 市場を建てると、3時間ごとにキャラバンが来ます</div>'; return; }
   updateCaravan();
@@ -3138,8 +3139,7 @@ function claimDaily() {
   const minutes = 30 * Math.min(streak, 7); // 1日目30分ぶん 〜 7日目以降3時間半ぶん
   const loot = lootFor(minutes / 60);
   for (const k in loot) { state.res[k] += loot[k]; earn(k, loot[k]); }
-  let msg = "🎁 " + streak + "日目のおくりもの：" + Object.keys(loot).map(k =>
-    RESOURCES.find(r => r.key === k).name + " +" + fmt(loot[k])).join("、");
+  let msg = "🎁 " + streak + "日目のおくりもの：" + lootText(loot);
   if (streak % 7 === 0) {
     addBoost(2, 30 * 60000);
     msg += "　さらに7日連続のお祝いで🎆祭り30分！";
@@ -3587,7 +3587,7 @@ function drawOmikuji() {
   } else if (o.reward === "loot") {
     const loot = lootFor(o.hours);
     for (const k in loot) { state.res[k] += loot[k]; earn(k, loot[k]); }
-    got = Object.keys(loot).map(k => RESOURCES.find(x => x.key === k).name + " +" + fmt(loot[k])).join("、");
+    got = lootText(loot);
   }
   state.stats.omikuji = (state.stats.omikuji || 0) + 1;
   if (o.name === "大吉") state.stats.daikichi = (state.stats.daikichi || 0) + 1;
@@ -3764,7 +3764,7 @@ function effectText(b) {
   for (const k in b.produce) {
     const base = b.produce[k];
     const one = base > 0 ? base * buildingMult(b.key) * globalMult() : base;
-    const name = RESOURCES.find(r => r.key === k).name;
+    const name = resName(k);
     parts.push(name + " " + (one >= 0 ? "+" : "") + fmt(one) + "/秒" +
       (n > 0 ? "（合計 " + (one >= 0 ? "+" : "") + fmt(one * n) + "）" : ""));
   }
@@ -4142,6 +4142,8 @@ function applyOffline() {
     }
   }
   simTime = null;
+  // 最後の区切りの途中で季節が変わった場合も拾う（今の季節を足しておく）
+  if (!news.seasons.includes(currentSeason())) news.seasons.push(currentSeason());
   const gained = RESOURCES
     .map(r => ({ r, d: state.res[r.key] - before[r.key] }))
     .filter(x => x.d >= 1)
