@@ -87,6 +87,12 @@
   .welcome-card p { margin: 4px 0; }
   textarea { width: 100%; box-sizing: border-box; font-size: 11px; border-radius: 8px; border: 1px solid #d8cfbd;
              padding: 6px; margin: 6px 0; }
+  .request { border-bottom: 1px dashed #d8cfbd; padding: 6px 0 8px; }
+  .trade-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin: 4px 0 8px; }
+  .trade-row button { margin: 0; padding: 6px 2px; font-size: 12px; text-align: center; background: #f5f1e8; }
+  .trade-row button.on { background: #6b8e4e; color: #fff; font-weight: bold; }
+  #requests button, #trade .job-tools button { background: #e8e0cf; }
+  #requests button:first-child:not(:disabled) { background: #6b8e4e; color: #fff; font-weight: bold; }
   #expedition button:not(.journey) { background: #f5f1e8; }
   .job-row { display: grid; grid-template-columns: 1fr 44px 44px; gap: 6px; align-items: center; margin-top: 6px; }
   .job-row button, .job-tools button { margin: 0; text-align: center; background: #e8e0cf; padding: 8px; }
@@ -208,10 +214,16 @@
     <h2>改良（1回だけ買える）</h2>
     <div id="upgrades"></div>
     <div id="upgradePreview"></div>
+
+    <h2>交易所</h2>
+    <div id="trade" class="legacy"></div>
   </section>
 
   <!-- ===== タブ2：村人 ===== -->
   <section class="tab" id="tab-people" hidden>
+    <h2>依頼掲示板</h2>
+    <div id="requests" class="legacy"></div>
+
     <h2>村人の仕事</h2>
     <div id="jobs" class="legacy"></div>
 
@@ -287,7 +299,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "2.2"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "2.3"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -393,7 +405,8 @@ function newState() {
               legacy: { points: 0, journeys: 0 },  // 伝承ポイントと旅立ちの回数（転生しても消えない）
               jobs: {},
               expedition: null,  // 出かけている遠征（例：{ key: "forest", end: 時刻 }）
-              treasures: {} };   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              treasures: {},
+              requests: [], nextRequestAt: 0 }; // 依頼掲示板   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -850,6 +863,8 @@ const ACHIEVEMENTS = [
   { key: "exp10",     name: "冒険の村",       desc: "遠征から10回帰ってくる",  check: () => (state.stats.expeditions || 0) >= 10 },
   { key: "treasure5", name: "宝さがし",       desc: "宝物を5つ集める",          check: () => Object.keys(state.treasures).length >= 5 },
   { key: "treasureAll", name: "伝説の収集家", desc: "宝物をすべて集める",       check: () => Object.keys(state.treasures).length >= TREASURES.length },
+  { key: "req10",     name: "頼れる村",       desc: "依頼を10件届ける",         check: () => (state.stats.requests || 0) >= 10 },
+  { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
 ];
 
@@ -1199,7 +1214,8 @@ document.getElementById("tabbar").addEventListener("click", e => {
 function renderDots() {
   const expReady = state.expedition && Date.now() >= state.expedition.end;
   const expIdle = !state.expedition && villagersFree() >= 2;
-  document.getElementById("dot-people").classList.toggle("on", !!(expReady || expIdle));
+  const reqOk = state.requests.some(r => state.res[r.key] >= r.amount);
+  document.getElementById("dot-people").classList.toggle("on", !!(expReady || expIdle || reqOk));
   document.getElementById("dot-record").classList.toggle("on", canJourney());
   // ブラウザのタブ名にも、遠征の帰還を表示
   document.title = (expReady ? "🎒 " : "") + "ちいさな村";
@@ -1266,6 +1282,150 @@ document.getElementById("importBtn").addEventListener("click", e => {
     console.error(err);
     msg.textContent = "読み込めませんでした。文字が途中で切れていないか確認してください。";
   }
+});
+
+
+// =====================================================================
+//  依頼掲示板
+//  村人がときどき「◯◯を届けてほしい」と頼みにきます（20分に1件、最大3件）。
+//  届けるとお礼がもらえます。閉じている間も依頼はたまります。
+// =====================================================================
+const REQUEST_INTERVAL_MIN = 20;
+const REQUEST_MAX = 3;
+const REQUESTERS = ["パン屋", "鍛冶屋", "宿屋のおかみ", "司祭", "子どもたち", "旅の商人", "村長", "吟遊詩人"];
+const REQUEST_REASONS = {
+  wood:  ["冬に備えて薪がほしい", "新しい橋をかけたい", "子どもたちに木馬を作りたい"],
+  stone: ["井戸を直したい", "広場に石像を建てたい", "かまどを作り直したい"],
+  food:  ["お祭りのごちそうを作りたい", "旅人にふるまいたい", "保存食を作りたい"],
+  gold:  ["新しい鐘を買いたい", "遠くの町から薬を取り寄せたい", "学校を開きたい"],
+};
+
+// 新しい依頼を1つ作る。量は「今の生産の10〜40分ぶん」
+function makeRequest() {
+  const rates = ratesPerSec();
+  const kinds = RESOURCES.filter(r => rates[r.key] > 0).map(r => r.key);
+  if (kinds.length === 0) return null;
+  const k = kinds[Math.floor(Math.random() * kinds.length)];
+  const minutes = 10 + Math.floor(Math.random() * 31);
+  const amount = Math.ceil(rates[k] * minutes * 60);
+  const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+  // お礼の種類：別の資源で2倍の価値 か、祭り（生産×2を10分）
+  const rewardType = Math.random() < 0.7 ? "res" : "boost";
+  let reward;
+  if (rewardType === "res") {
+    const others = kinds.filter(x => x !== k);
+    const to = others.length ? pick(others) : k;
+    reward = { type: "res", key: to, amount: Math.ceil(amount * VALUE_WEIGHT[k] / VALUE_WEIGHT[to] * 2) };
+  } else {
+    reward = { type: "boost", minutes: 10 };
+  }
+  return { who: pick(REQUESTERS), reason: pick(REQUEST_REASONS[k]), key: k, amount, reward };
+}
+
+// 時間が来ていたら依頼を追加（留守の間の分もまとめて）
+function updateRequests() {
+  const now = Date.now();
+  if (!state.nextRequestAt) state.nextRequestAt = now + 60 * 1000 / SPEED; // 最初の1件は1分後
+  while (now >= state.nextRequestAt) {
+    if (state.requests.length < REQUEST_MAX) {
+      const r = makeRequest();
+      if (r) { state.requests.push(r); if (gameStarted) addLog("📮 " + r.who + "から依頼が届いた。"); }
+    }
+    state.nextRequestAt += REQUEST_INTERVAL_MIN * 60 * 1000 / SPEED;
+    if (state.requests.length >= REQUEST_MAX) { state.nextRequestAt = Math.max(state.nextRequestAt, now); break; }
+  }
+}
+
+function rewardText(rw) {
+  return rw.type === "res"
+    ? RESOURCES.find(r => r.key === rw.key).name + " " + fmt(rw.amount)
+    : "🎆 祭り（生産 ×2 を" + rw.minutes + "分）";
+}
+
+function deliverRequest(i) {
+  const r = state.requests[i];
+  if (!r || state.res[r.key] < r.amount) return;
+  state.res[r.key] -= r.amount;
+  if (r.reward.type === "res") { state.res[r.reward.key] += r.reward.amount; earn(r.reward.key, r.reward.amount); }
+  else {
+    const base = boostActive() ? state.boost.until : Date.now();
+    state.boost = { until: base + r.reward.minutes * 60000, mult: 2 };
+  }
+  state.requests.splice(i, 1);
+  state.stats.requests = (state.stats.requests || 0) + 1;
+  addLog("📮 " + r.who + "の依頼を届けた。お礼に " + rewardText(r.reward) + "！");
+  flash(); vibrate([20, 30, 40]);
+}
+
+function renderRequests() {
+  const list = state.requests.map((r, i) => {
+    const ok = state.res[r.key] >= r.amount;
+    const name = RESOURCES.find(x => x.key === r.key).name;
+    return `<div class="request">
+      <div><b>${r.who}</b>「${r.reason}」</div>
+      <div class="item-cost">届ける：${name} ${fmt(r.amount)}${ok ? "" : `（あと ${fmt(r.amount - state.res[r.key])}）`}</div>
+      <div class="item-effect">お礼：${rewardText(r.reward)}</div>
+      <div class="job-tools">
+        <button data-req="${i}" ${ok ? "" : "disabled"}>届ける</button>
+        <button data-reqdel="${i}">ことわる</button>
+      </div></div>`;
+  }).join("");
+  const next = Math.max(0, (state.nextRequestAt - Date.now()) / 1000);
+  htmlOf("requests").value = (list || '<div class="item-desc">今は依頼がありません</div>') +
+    (state.requests.length < REQUEST_MAX ? `<div class="item-wait">次の依頼まで あと ${timeText(next)}</div>` : "") +
+    `<div class="ach">これまでに届けた依頼：${state.stats.requests || 0}件</div>`;
+}
+
+document.getElementById("requests").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.req !== undefined) deliverRequest(Number(b.dataset.req));
+  else if (b.dataset.reqdel !== undefined) state.requests.splice(Number(b.dataset.reqdel), 1);
+  checkNewThings(); render(); save();
+});
+
+// =====================================================================
+//  交易所（市場を建てると使える）
+//  資源を別の資源に交換します。手数料として価値の25%が引かれます。
+// =====================================================================
+const TRADE_FEE = 0.25;
+let tradeFrom = "wood", tradeTo = "gold";
+
+function tradeResult(amount) {
+  return amount * VALUE_WEIGHT[tradeFrom] / VALUE_WEIGHT[tradeTo] * (1 - TRADE_FEE);
+}
+function doTrade(ratio) {
+  if (tradeFrom === tradeTo) return;
+  const amount = Math.floor(state.res[tradeFrom] * ratio);
+  if (amount <= 0) return;
+  const got = tradeResult(amount);
+  state.res[tradeFrom] -= amount;
+  state.res[tradeTo] += got;
+  addLog("⚖ 交易所で " + RESOURCES.find(r => r.key === tradeFrom).name + " " + fmt(amount) +
+         " を " + RESOURCES.find(r => r.key === tradeTo).name + " " + fmt(got) + " に交換した。");
+}
+function renderTrade() {
+  if (state.built.market < 1) { htmlOf("trade").value = '<div class="item-desc">🔒 市場を建てると使えます</div>'; return; }
+  const btns = (side, cur) => RESOURCES.map(r =>
+    `<button data-trade-${side}="${r.key}" class="${r.key === cur ? "on" : ""}">${r.name}</button>`).join("");
+  const a10 = Math.floor(state.res[tradeFrom] * 0.1), a50 = Math.floor(state.res[tradeFrom] * 0.5);
+  htmlOf("trade").value = `
+    <div class="item-desc">出す資源</div><div class="trade-row">${btns("from", tradeFrom)}</div>
+    <div class="item-desc">もらう資源</div><div class="trade-row">${btns("to", tradeTo)}</div>
+    ${tradeFrom === tradeTo ? '<div class="item-wait">違う資源を選んでください</div>' : `
+    <div class="job-tools">
+      <button data-trade-go="0.1">10%を交換<span class="event-sub">${fmt(a10)} → ${fmt(tradeResult(a10))}</span></button>
+      <button data-trade-go="0.5">50%を交換<span class="event-sub">${fmt(a50)} → ${fmt(tradeResult(a50))}</span></button>
+    </div>`}
+    <div class="ach">手数料 ${TRADE_FEE * 100}%。金貨1枚＝木10本＝石や食料6.7個 くらいの値打ちです</div>`;
+}
+document.getElementById("trade").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.tradeFrom) tradeFrom = b.dataset.tradeFrom;
+  else if (b.dataset.tradeTo) tradeTo = b.dataset.tradeTo;
+  else if (b.dataset.tradeGo) { doTrade(Number(b.dataset.tradeGo)); pop(b); vibrate(15); save(); }
+  render();
 });
 
 // 初めて見えるようになった建物・改良を知らせる
@@ -1503,6 +1663,8 @@ function render() {
   htmlOf("upgradePreview").value = previewHtml(UPGRADES, 2);
 
   renderJobs();
+  renderRequests();
+  renderTrade();
   renderDots();
   renderExpedition();
   renderAchievements();
@@ -1626,6 +1788,8 @@ function load() {
     Object.assign(s.jobs, saved.jobs);
     s.expedition = saved.expedition || null;
     Object.assign(s.treasures, saved.treasures);
+    s.requests = saved.requests || [];
+    s.nextRequestAt = saved.nextRequestAt || 0;
     state = s;
     return true;
   } catch (err) {
@@ -1686,6 +1850,7 @@ setInterval(() => {
   updateEvents();
   checkAchievements();
   updateChatter();
+  updateRequests();
   checkSeason();
   checkNewThings();
   render();
