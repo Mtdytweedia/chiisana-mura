@@ -640,10 +640,65 @@
 //  ・データはスマホのブラウザ内（localStorage）に自動保存されます。
 // =====================================================================
 
+// ---------------------------------------------------------------------
+//  目次（このファイルの大きな区切り。上から順に並んでいます）
+//  探したいときは、エディタの検索（Ctrl+F）で見出しの言葉を入れてください。
+//    1. ゲームの状態（セーブされるデータ）
+//    2. 計算のための関数
+//    3. 季節
+//    4. 土地の種類
+//    5. 天気
+//    6. 工房と特産品
+//    7. 暦の行事（期間限定のお祭り）
+//    8. 組み合わせボーナス（シナジー）
+//    9. 時間を進める
+//   10. できごとログ
+//   11. エフェクト（演出）
+//   12. 効果音（Web Audio で、その場で音を作って鳴らす。音のファイルは不要）
+//   13. ランダムイベント
+//   14. 実績
+//   15. 転生「新天地へ旅立つ」
+//   16. 村の物語（テキスト演出）
+//   17. 村人の仕事
+//   18. 遠征
+//   19. タブの切り替え
+//   20. 村長におまかせ（自動建設）
+//   21. 週刊 村の新聞
+//   22. 村の記念アルバム
+//   23. 村の歩み（年表）
+//   24. 村の日記
+//   25. 大祭（週に1回、月曜日に準備がはじまる）
+//   26. 週替わりのお題
+//   27. おかえり画面
+//   28. 村だより（おかえり画面の新聞）
+//   29. セーブのバックアップ（書き出し・読み込み）
+//   30. 依頼掲示板
+//   31. 交易所（市場を建てると使える）
+//   32. キャラバンの定期便
+//   33. 研究
+//   34. 村の名前
+//   35. 記念碑（後半の大きな目標）
+//   36. 統計
+//   37. 村の博物館（9.0）
+//   38. 毎日のおくりもの
+//   39. 今の目標
+//   40. 村の見取り図
+//   41. 図鑑
+//   42. 仲間たち（名前つきの村人）
+//   43. おみくじ（2時間に1回の運だめし）
+//   44. 自動バックアップ
+//   45. 表示を助ける計算（効果・おすすめ・予告）
+//   46. 画面の表示
+//   47. ボタンを押したときの動き
+//   48. セーブとロード
+//   49. ゲーム開始とメインループ
+//  ※ほかに「// ----」で区切った小さな見出し（釣り池・ふしぎな旅人のなぞかけ・村の音楽会・牧場の動物たち・改築・流れ星・村のひとびと・村人のおねがい・なかよしの贈り物・村人の誕生日・村の記念日 など）もあります。
+// ---------------------------------------------------------------------
+
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "9.8"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "9.9"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -910,6 +965,9 @@ function offlineMaxHours() {
 function canAfford(cost) {
   return Object.keys(cost).every(k => state.res[k] >= cost[k]);
 }
+
+// 名前の先頭の絵文字をはずす（例：「🍁 秋」→「秋」）。文章の中に名前を入れるときに使う
+function noEmoji(name) { return name.replace(/^\S+\s*/, ""); }
 
 // 値段を払う
 function pay(cost) {
@@ -2298,7 +2356,7 @@ function gossipLine() {
   let j = Math.floor(Math.random() * (total - 1)); if (j >= i) j++; // 自分とは話さない
   const A = personName(i), B = personName(j);
   const fill = t => t.replace("{a}", A).replace("{b}", B)
-    .replace("{season}", currentSeason().name.replace(/^\S+\s*/, ""))
+    .replace("{season}", noEmoji(currentSeason().name))
     .replace("{house}", state.built.house).replace("{rank}", RANKS[state.rankIndex].name)
     .replace("{village}", state.villageName || "この村");
   return "🗣 " + A + "「" + fill(g.a) + "」 " + B + "「" + fill(g.b) + "」";
@@ -2428,7 +2486,7 @@ function personLine(i) {
   const lines = PEOPLE_LINES[job];
   const hour = Math.floor(Date.now() / 3600000);
   const line = lines[Math.floor(hash01(peopleSeed() + i * 31 + hour * 977) * lines.length)];
-  return line.replace("{season}", currentSeason().name.replace(/^\S+\s*/, ""))
+  return line.replace("{season}", noEmoji(currentSeason().name))
              .replace("{rank}", RANKS[state.rankIndex].name)
              .replace("{village}", state.villageName || "この村");
 }
@@ -2682,7 +2740,7 @@ function jobIndexEnd(k) {
 const JOB_JOIN = ["がんばります！", "まかせて！", "やってみるね。", "腕がなるなあ。"];
 function jobChangeNote(k, d, btn) {
   const job = JOBS.find(j => j.key === k);
-  const jobName = job.name.replace(/^\S+\s*/, "");
+  const jobName = noEmoji(job.name);
   const r = btn.getBoundingClientRect();
   if (d > 0) {
     const who = personName(jobIndexEnd(k) - 1);
@@ -2952,7 +3010,7 @@ function checkPaper() {
 function paperVoice() {
   if (!state.built.house) return null;
   const i = Math.floor(Math.random() * villagerTotal());
-  return personName(i) + "（" + personJobName(personJob(i)).replace(/^\S+\s*/, "") + "）「" + personLine(i) + "」";
+  return personName(i) + "（" + noEmoji(personJobName(personJob(i))) + "）「" + personLine(i) + "」";
 }
 let pendingPaper = null;
 function showPendingPaper() {
