@@ -208,6 +208,9 @@
 
   /* 画面全体がふわっと光る（改良を買ったとき・格が上がったとき） */
   /* ひとっとびボタン */
+  .diary-page { border-bottom: 1px dashed #d8cfbd; padding: 6px 0; font-size: 14px; line-height: 1.5; }
+  .diary-date { font-weight: bold; color: #5a4630; }
+  .diary-note { font-size: 12px; color: #6b5a40; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
   /* 説明をかくす（設定「カードを小さく」） */
@@ -321,6 +324,12 @@
     <h2>できごと</h2>
     <div id="log"></div>
 
+    <h2>村の日記</h2>
+    <details id="diaryBox" class="legacy">
+      <summary id="diarySum"><b>📔 村の日記</b></summary>
+      <div id="diary"></div>
+    </details>
+
     <h2>実績</h2>
     <!-- details は、タップで開いたり閉じたりできる入れ物です -->
     <details id="achBox">
@@ -373,8 +382,16 @@
       <p>村人を30分〜8時間の遠征に送ると、戦利品と、ときどき宝物（1つで生産+3%、ずっと残る）を持ち帰ります。寝る前に送り出すと朝に帰ってきます。</p>
       <h3>📮 依頼と🎁イベント</h3>
       <p>依頼は20分に1件、最大3件たまります。届けるとお礼がもらえます。開いている間は、ときどき金色のボタン（イベント）が出るので、30秒以内にタップ。</p>
+      <h3>🌸 季節の依頼</h3>
+      <p>季節（6時間）ごとに1つだけ、特別な依頼が掲示板の一番上に出ます。届けると知識と仲間の経験がもらえます。</p>
       <h3>🔬 研究と⚖交易</h3>
       <p>図書館（家10軒で登場）で知識を集め、技術を研究できます。市場を建てると交易所で資源を交換できます。</p>
+      <h3>🐪 キャラバン</h3>
+      <p>市場を建てると、3時間ごとにキャラバンが来ます。お得な取引（各1回）と珍品（1つで生産+1%、旅立っても残る、全12種）が並びます。</p>
+      <h3>🌟 名物の★</h3>
+      <p>同じ建物を10・25・50・100・200建てるごとに★が増え、その建物の生産が×1.15ずつ上がります。カードに「次の★まで」が出ます。</p>
+      <h3>📅 今週のお題・📔日記・📰村だより</h3>
+      <p>記録タブに毎週月曜に変わるお題が3つ。全部達成で🎖週の勲章（生産+1%、ずっと残る）。日記は1日1ページ自動で書かれます。5分以上の留守から戻ると、おかえり画面に「村だより」が出ます。</p>
       <h3>🗿 記念碑と🧭旅立ち</h3>
       <p>お城を建てると記念碑の工事と「旅立ち」ができます。旅立つと村は最初からになりますが、伝承ポイント（1点で生産+10%）がもらえ、次の村はずっと速く育ちます。土地を選ぶと得意な資源が変わります。実績・宝物・伝承は旅立っても残ります。</p>
       <h3>困ったとき</h3>
@@ -432,7 +449,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "4.8"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "4.9"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -583,6 +600,7 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              diary: null,        // 村の日記（転生しても残る）
               caravan: null,      // 今来ているキャラバン（転生でリセット）
               curios: {},         // 集めた珍品（転生しても残る）
               seasonReq: null,    // 季節の依頼（転生でリセット）       // 今週のお題（例：{ week: "2026-12-21", tasks: [...] }、転生しても残る）
@@ -1093,6 +1111,7 @@ function earn(key, amount) {
 // =====================================================================
 function addLog(text) {
   state.log.unshift(text);              // 先頭に追加（新しいものが上）
+  diaryNote(text);                      // 大きな出来事は日記にも書き残す
   if (state.log.length > 30) state.log.pop(); // 30件を超えたら古いものを消す
   debugLog("ログ:", text);
 }
@@ -1496,7 +1515,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly, curios: state.curios,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly, curios: state.curios, diary: state.diary,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -1798,6 +1817,77 @@ document.getElementById("tabbar").addEventListener("click", e => {
   window.scrollTo(0, 0);
 });
 // タブの赤い点（見てほしいものがあるとき）
+// =====================================================================
+//  村の日記
+//  1日1ページ。その日に建てた数・タップ・依頼・遠征と、大きな出来事を書き残す。
+//  日付が変わると前の日のページが完成して、記録タブで読み返せる（最大30ページ、旅立っても残る）。
+// =====================================================================
+const DIARY_MAX = 30;
+// 日記に書き残す出来事（ログの先頭の絵文字で見分ける）
+const DIARY_MARKS = ["🎉", "🌟", "🎖", "🗿", "🗺", "🔬", "🏆", "🙋", "🔗", "🎊", "🧭"];
+function todayKey() {
+  const d = new Date(Date.now());
+  return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+}
+// 日記で数える数（その日のはじめの値との差を使う）
+function diaryCounters() {
+  return { builds: state.stats.builds || 0, taps: state.stats.taps || 0,
+           requests: state.stats.requests || 0, exped: state.stats.expeditions || 0 };
+}
+// 今日のページを用意する。日付が変わっていたら、前のページを完成させてしまう
+function checkDiary() {
+  if (!state.diary) state.diary = { today: null, pages: [] };
+  const key = todayKey();
+  const t = state.diary.today;
+  if (t && t.date === key) return;
+  if (t) {
+    state.diary.pages.unshift(finishPage(t));
+    if (state.diary.pages.length > DIARY_MAX) state.diary.pages.pop();
+  }
+  state.diary.today = { date: key, base: diaryCounters(), notes: [] };
+}
+function diaryNote(text) {
+  if (!state || !state.diary || !state.diary.today) return;
+  const hit = DIARY_MARKS.some(m => text.startsWith(m)) || text.includes("珍品「") || text.includes("宝物");
+  if (!hit) return;
+  const notes = state.diary.today.notes;
+  if (notes.length < 8) notes.push(text.replace(/<[^>]*>/g, "")); // HTMLのタグは外しておく
+}
+// ページを文章にまとめる
+function finishPage(t) {
+  const now = diaryCounters(), d = {};
+  for (const k in now) d[k] = Math.max(0, now[k] - (t.base[k] || 0));
+  return { date: t.date, ...d, notes: t.notes.slice(), rank: RANKS[state.rankIndex].name };
+}
+// ひとことの感想（数字に合わせて変わる）
+function diaryMood(p) {
+  if (p.notes.length >= 4) return "なんて盛りだくさんな一日だったろう。";
+  if (p.builds >= 100) return "村じゅうでトンカチの音が鳴りやまなかった。";
+  if (p.builds >= 20) return "村が少し大きくなった気がする。";
+  if (p.taps >= 100) return "自分の手で木を切るのも、悪くない。";
+  if (p.builds === 0 && p.taps === 0 && !p.notes.length) return "静かな一日。村人たちはのんびり過ごした。";
+  return "いつもどおりの、よい一日だった。";
+}
+function pageHtml(p, title) {
+  const [y, m, d] = p.date.split("-");
+  const lines = [];
+  if (p.builds) lines.push("建物を " + p.builds + " 建てた。");
+  if (p.taps) lines.push("木や石を " + p.taps + " 回集めた。");
+  if (p.requests) lines.push("依頼を " + p.requests + " 件届けた。");
+  if (p.exped) lines.push("遠征隊が " + p.exped + " 回帰ってきた。");
+  return `<div class="diary-page"><div class="diary-date">${title || Number(m) + "月" + Number(d) + "日"}（村の格：${p.rank}）</div>
+    <div>${lines.join("") || "特に何もしなかった。"}${diaryMood(p)}</div>
+    ${p.notes.map(n => `<div class="diary-note">・${n}</div>`).join("")}</div>`;
+}
+function renderDiary() {
+  checkDiary();
+  const today = finishPage(state.diary.today);
+  const pages = state.diary.pages;
+  htmlOf("diarySum").value = "<b>📔 村の日記</b>（" + (pages.length + 1) + "ページ）";
+  htmlOf("diary").value = pageHtml(today, "きょう（書きかけ）") + pages.map(p => pageHtml(p)).join("") +
+    '<div class="item-desc">日付が変わると1ページ完成します（30ページまで。旅立っても残ります）</div>';
+}
+
 // =====================================================================
 //  週替わりのお題
 //  毎週月曜日（端末の時刻）に3つのお題が出ます。達成するとお礼がもらえ、
@@ -3171,6 +3261,7 @@ function render() {
   renderLegacy();
   renderWeekly();
   renderCaravan();
+  renderDiary();
 
   // ログ
   htmlOf("log").value = state.log.map(t => "<p>" + t + "</p>").join("");
@@ -3311,6 +3402,7 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    s.diary = saved.diary || null;
     s.caravan = saved.caravan || null;
     Object.assign(s.curios, saved.curios);
     s.seasonReq = saved.seasonReq || null;
