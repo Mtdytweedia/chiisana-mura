@@ -641,7 +641,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "9.3"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "9.4"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -3374,6 +3374,40 @@ function makeNews(news, startTime) {
   </div>`;
 }
 
+// ---------------------------------------------------------------------
+//  次に開くとよい時刻（9.4）
+//  遠征・釣り池・音楽会などが「そろう」時刻をくらべて、
+//  いちばん多くそろう時刻（同じなら早いほう）を12時間以内から選びます。
+// ---------------------------------------------------------------------
+function readyTimes() {
+  const now = Date.now(), list = [];
+  const add = (name, t) => list.push({ name, t: Math.max(now, t) });
+  if (state.expedition) add("🎒 遠征", state.expedition.end);
+  if (pondUnlocked() && state.pondAt) add("🎣 釣り池", state.pondAt + POND_MAX * POND_MIN * 60000);
+  if (concertUnlocked()) add("🎵 音楽会", now + concertWait() * 1000);
+  if (riddleUnlocked()) add("🧙 なぞかけ", now + riddleWait() * 1000);
+  if (Object.keys(state.heroes).length) add("💬 おしゃべり", now + talkWait() * 1000);
+  if (state.built.house >= 1 && !state.favor) add("🙏 おねがい", state.favorAt || now);
+  return list;
+}
+function nextVisit() {
+  const now = Date.now();
+  const list = readyTimes().filter(x => x.t > now + 5 * 60000 && x.t < now + 12 * 3600000); // 5分〜12時間先のもの
+  if (!list.length) return null;
+  let best = null;
+  list.forEach(c => {
+    const names = readyTimes().filter(x => x.t <= c.t).map(x => x.name);
+    if (!best || names.length > best.names.length) best = { t: c.t, names };
+  });
+  return best;
+}
+function hhmm(t) { const d = new Date(t); return d.getHours() + ":" + String(d.getMinutes()).padStart(2, "0"); }
+function nextVisitText() {
+  const v = nextVisit();
+  if (!v) return "";
+  return "⏰ 次は " + hhmm(v.t) + " ごろ開くと、" + v.names.join("・") + " がそろいます";
+}
+
 function showWelcome(timeStr, gainedList, newsHtml = "") {
   const lines = [`<p>留守の <b>${timeStr}</b> の間に、村は働き続けていました。</p>`];
   if (newsHtml) lines.push(newsHtml);
@@ -3381,6 +3415,8 @@ function showWelcome(timeStr, gainedList, newsHtml = "") {
   lines.push(`<p>今の季節：${currentSeason().name}（${currentSeason().text}）</p>`);
   if (state.expedition && Date.now() >= state.expedition.end) lines.push("<p>🎒 遠征隊が帰ってきています（村人タブ）</p>");
   else if (!state.expedition) lines.push("<p>🎒 遠征に出せる村人がいます（村人タブ）</p>");
+  const nv = nextVisitText();
+  if (nv) lines.push(`<p class="item-desc">${nv}</p>`);
   document.getElementById("welcomeTitle").textContent = "🌙 おかえりなさい";
   document.getElementById("welcomeBody").innerHTML = lines.join("");
   document.getElementById("welcome").hidden = false;
@@ -4643,10 +4679,13 @@ function coarseTime(sec) {
   return m >= 60 ? Math.floor(m / 60) + "時間" + (m % 60) + "分" : m + "分";
 }
 function renderTodo() {
-  htmlOf("todo").value = todoItems().map(x =>
+  // 「次に開くとよい時刻」は分単位なので、1分に1回だけ計算しなおす
+  if (Date.now() - nextVisitCache.time > 60000) nextVisitCache = { time: Date.now(), text: nextVisitText() };
+  htmlOf("todo").value = (nextVisitCache.text ? `<div class="item-desc" style="margin-bottom:4px">${nextVisitCache.text}</div>` : "") + todoItems().map(x =>
     `<button class="todo-row${x.ready ? " ready" : ""}" data-goto="${x.goto}" ${x.tab ? `data-tab-to="${x.tab}"` : ""}>
       <span>${x.name}</span><span class="todo-st">${x.ready ? "✨ " : ""}${x.text}</span></button>`).join("");
 }
+let nextVisitCache = { time: 0, text: "" };
 // 指定した見出しへスクロール（上の固定欄に隠れないように）
 function scrollToHeading(id) {
   const target = document.getElementById(id);
