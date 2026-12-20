@@ -643,7 +643,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "9.5"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "9.6"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -3007,6 +3007,44 @@ function addAlbumPage(gain) {
   });
   if (state.album.length > ALBUM_MAX) state.album.shift(); // 古いページから消す（データが大きくなりすぎないように）
 }
+// ---------------------------------------------------------------------
+//  村の記念日（9.6）
+//  はじめて遊んだ日から 7日・30日・100日・365日 の日にお祝いします。
+//  バナー＋30分間 生産×2＋アルバムに記念のページ。
+// ---------------------------------------------------------------------
+const ANNIV_DAYS = [7, 30, 100, 365];
+// はじめて遊んだ時刻（古いセーブには無いので、年表・日記・旅立ちの記録のいちばん古い日から推定する）
+function firstPlayTime() {
+  if (!state.stats.firstPlay) {
+    const cands = [Date.now(), state.runStart || Date.now()];
+    if (state.chronicle && state.chronicle.length) cands.push(state.chronicle[0].t);
+    if (state.diary && state.diary.pages && state.diary.pages.length) cands.push(new Date(state.diary.pages[0].date).getTime());
+    if (state.album && state.album.length) cands.push(state.album[0].date - state.album[0].days * 86400000);
+    state.stats.firstPlay = Math.min(...cands.filter(x => isFinite(x)));
+  }
+  return state.stats.firstPlay;
+}
+// はじめた日を1日目として、今日が何日目か（日付で数える）
+function playDayNumber() {
+  const a = new Date(firstPlayTime()); a.setHours(0, 0, 0, 0);
+  const b = new Date(Date.now()); b.setHours(0, 0, 0, 0);
+  return Math.round((b - a) / 86400000) + 1;
+}
+function checkAnniversary() {
+  if (!gameStarted) return;
+  const day = playDayNumber();
+  if (!state.stats.anniv) state.stats.anniv = {};
+  const n = ANNIV_DAYS.filter(d => day >= d && !state.stats.anniv[d]).pop(); // まだ祝っていない、いちばん大きい節目
+  if (!n) return;
+  ANNIV_DAYS.filter(d => d <= n).forEach(d => state.stats.anniv[d] = true); // 小さい節目はまとめて済みにする
+  addBoost(2, 30 * 60000);
+  addLog("🎉 村の記念日！ 村をはじめて " + n + "日目。村じゅうでお祝いして、30分間 生産 ×2");
+  state.album.push({ kind: "anniv", day: n, name: state.villageName || "ちいさな村", pic: albumPicture(), date: Date.now(),
+    rank: RANKS[state.rankIndex].name, built: totalBuilt() });
+  if (state.album.length > ALBUM_MAX) state.album.shift();
+  showBanner("🎉 村の記念日 " + n + "日目！");
+}
+
 function renderAlbum() {
   const pages = state.album;
   document.getElementById("albumBox").hidden = pages.length === 0;
@@ -3014,6 +3052,11 @@ function renderAlbum() {
   htmlOf("albumSum").value = "<b>📸 村の記念アルバム（" + pages.length + "ページ）</b>";
   htmlOf("album").value = pages.slice().reverse().map(p => {
     const d = new Date(p.date);
+    if (p.kind === "anniv") return `<div class="album-page">
+      <div class="diary-date">🎉 記念日：村をはじめて ${p.day}日目　${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}</div>
+      <div class="album-pic">${p.pic || "🌱"}</div>
+      <div class="item-desc">「${escapeHtml(p.name)}」・村の格「${p.rank}」・建物 ${p.built}</div>
+    </div>`;
     return `<div class="album-page">
       <div class="diary-date">第${p.no}の村「${escapeHtml(p.name)}」　${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} 旅立ち</div>
       <div class="album-pic">${p.pic || "🌱"}</div>
@@ -4269,6 +4312,7 @@ function renderStats() {
   const h = Math.floor((st.playSec || 0) / 3600), m = Math.floor(((st.playSec || 0) % 3600) / 60);
   const rows = [
     ["遊んだ時間（開いていた時間）", h + "時間" + m + "分"],
+    ["村をはじめて", playDayNumber() + "日目" + (ANNIV_DAYS.find(d => d > playDayNumber()) ? "（次の記念日：" + ANNIV_DAYS.find(d => d > playDayNumber()) + "日目）" : "")],
     ["タップ", st.taps.toLocaleString() + "回"],
     ["受け取ったイベント", st.events + "回"],
     ["ひらいた特別展", (st.exhibits || 0) + "回"],
@@ -5614,6 +5658,7 @@ setInterval(() => {
   updateEvents();
   checkAchievements();
   checkFavor();
+  checkAnniversary();
   updateChatter();
   updateRequests();
   checkSeason();
