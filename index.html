@@ -567,7 +567,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "7.3"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "7.4"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -2476,6 +2476,7 @@ function albumPicture() {
     return n > 0 ? emoji.repeat(Math.min(3, Math.ceil(Math.log10(n + 1)))) : "";
   }).join("");
 }
+const ALBUM_MAX = 100; // アルバムは100ページまで
 function addAlbumPage(gain) {
   state.album.push({
     no: state.legacy.journeys + 1,
@@ -2489,6 +2490,7 @@ function addAlbumPage(gain) {
     pic: albumPicture(),
     date: Date.now(),
   });
+  if (state.album.length > ALBUM_MAX) state.album.shift(); // 古いページから消す（データが大きくなりすぎないように）
 }
 function renderAlbum() {
   const pages = state.album;
