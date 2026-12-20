@@ -136,6 +136,8 @@
   .job-row button, .job-tools button { margin: 0; text-align: center; background: #e8e0cf; padding: 8px; }
   .job-tools { display: grid; grid-template-columns: 2fr 1fr; gap: 6px; margin-top: 8px; }
   .legacy { background: #fff; border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+  /* 白い欄の中の白いボタンは見分けにくいので、うすい色とふちをつける（9.1） */
+  .legacy button:not(.journey):not(.recommend):not(.todo-row):not(.active):not(.talk-a):not(.exp-btn) { background: #f6f0e3; box-shadow: 0 0 0 1px #e6dcc8 inset; }
   button.journey { margin: 8px 0; text-align: center; font-weight: bold; color: #fff;
                    background: linear-gradient(90deg, #5b8fb9, #b07cc6); }
   #achBox { background: #fff; border-radius: 10px; padding: 10px 12px; }
@@ -288,6 +290,10 @@
   body.theme-dark .tabbar button.active:not(#eventBtn), body.theme-dark button.todo-row.ready:not(#eventBtn),
   body.theme-dark button.recommend:not(#eventBtn) { background: #4a4530 !important; }
   body.theme-dark .tap-row button:not(#eventBtn) { background: #4f6b3a !important; }
+  /* 暗いテーマ：欄の中のボタンが欄と同じ色で見えなくなるのを防ぐ（9.1） */
+  body.theme-dark .legacy button:not(.journey):not(#eventBtn):not(.recommend):not(.todo-row):not(.active) { background: #3d3830 !important; box-shadow: 0 0 0 1px #5a5246 inset; }
+  body.theme-dark .people-filter button.active:not(#eventBtn) { background: #4f6b3a !important; color: #fff; }
+  body.theme-dark .shelf-item { box-shadow: 0 0 0 1px #4a4236 inset; }
   body.theme-dark .todo-st, body.theme-dark .item-desc, body.theme-dark .res-name, body.theme-dark .ach, body.theme-dark .tabbar button span { color: #b8ab95; }
   body.theme-dark .item-effect, body.theme-dark .res-rate { color: #9cc27a; }
   /* ---------- 設定：色テーマ「くっきり」（高コントラスト） ---------- */
@@ -628,7 +634,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "9.0"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "9.1"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
