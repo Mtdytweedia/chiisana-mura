@@ -241,6 +241,27 @@
   .flash { position: absolute; inset: 0; background: #fff3c4; animation: flash 0.5s ease-out forwards; }
   @keyframes flash { 0% { opacity: 0.8; } 100% { opacity: 0; } }
 
+  /* ---------- 設定：文字の大きさ（画面全体を少し拡大・縮小） ---------- */
+  body.fs-s main, body.fs-s .tabbar { zoom: 0.9; }
+  body.fs-l main, body.fs-l .tabbar { zoom: 1.15; }
+  /* ---------- 設定：色テーマ「夜」（目にやさしい暗い色） ---------- */
+  body.theme-dark { background: #1f1d1a; color: #ece6da; }
+  body.theme-dark .top-bar { background: #1f1d1a; }
+  body.theme-dark .resources, body.theme-dark button, body.theme-dark .legacy, body.theme-dark #log,
+  body.theme-dark #achBox, body.theme-dark .tabbar, body.theme-dark .tabbar button, body.theme-dark .welcome-card,
+  body.theme-dark .news, body.theme-dark .goal, body.theme-dark .request.season-req, body.theme-dark .request.quest-card,
+  body.theme-dark .todo-row, body.theme-dark .jump button, body.theme-dark .preview { background: #2d2a25 !important; color: #ece6da; border-color: #5a5246; }
+  body.theme-dark .tabbar button.active, body.theme-dark .todo-row.ready, body.theme-dark button.recommend { background: #3d3a2a !important; }
+  body.theme-dark .tap-row button { background: #4f6b3a !important; }
+  body.theme-dark .item-desc, body.theme-dark .res-name, body.theme-dark .ach, body.theme-dark .tabbar button span { color: #b8ab95; }
+  body.theme-dark .item-effect, body.theme-dark .res-rate { color: #9cc27a; }
+  /* ---------- 設定：色テーマ「くっきり」（高コントラスト） ---------- */
+  body.theme-hc { background: #fff; color: #000; }
+  body.theme-hc .top-bar { background: #fff; }
+  body.theme-hc button, body.theme-hc .legacy, body.theme-hc .resources, body.theme-hc #log { border: 2px solid #000 !important; }
+  body.theme-hc .item-desc, body.theme-hc .res-name, body.theme-hc .ach, body.theme-hc .tabbar button span { color: #222; }
+  body.theme-hc .item-effect, body.theme-hc .res-rate { color: #0a5a00; font-weight: bold; }
+  body.theme-hc button:disabled { opacity: 0.35; }
 </style>
 </head>
 <body>
@@ -420,6 +441,8 @@
     <button class="small-btn" id="numBtn"></button>
     <button class="small-btn" id="soundBtn"></button>
     <button class="small-btn" id="compactBtn"></button>
+    <button class="small-btn" id="fontBtn"></button>
+    <button class="small-btn" id="themeBtn"></button>
     <div class="item-desc">村の名前（画面の一番上に表示されます）</div>
     <div class="job-tools">
       <input id="nameInput" maxlength="12" placeholder="ちいさな村">
@@ -524,7 +547,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "6.0"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "6.7"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -1609,6 +1632,12 @@ function renderSettings() {
   document.getElementById("fxBtn").textContent = "エフェクト：" + (settings.fx ? "ON" : "OFF");
   document.getElementById("vibeBtn").textContent = "振動：" + (settings.vibe ? "ON" : "OFF");
   document.getElementById("soundBtn").textContent = "効果音：" + (settings.sound ? "ON" : "OFF");
+  const fonts = { s: "小", m: "ふつう", l: "大" }, themes = { normal: "ふつう", dark: "夜（暗い色）", hc: "くっきり" };
+  document.getElementById("fontBtn").textContent = "文字の大きさ：" + fonts[settings.font || "m"];
+  document.getElementById("themeBtn").textContent = "色のテーマ：" + themes[settings.theme || "normal"];
+  document.body.classList.remove("fs-s", "fs-l", "theme-dark", "theme-hc");
+  if (settings.font === "s" || settings.font === "l") document.body.classList.add("fs-" + settings.font);
+  if (settings.theme === "dark" || settings.theme === "hc") document.body.classList.add("theme-" + settings.theme);
   document.getElementById("compactBtn").textContent = "建物カードの説明：" + (settings.compact ? "かくす（小さく）" : "表示する");
   document.body.classList.toggle("compact", !!settings.compact);
   const names = { jp: "日本式（万・億）", en: "英語式（K・M・B）", sci: "指数（1.23e9）" };
@@ -1622,6 +1651,17 @@ document.getElementById("numBtn").addEventListener("click", () => {
   const order = ["jp", "en", "sci"];
   settings.numFormat = order[(order.indexOf(settings.numFormat || "jp") + 1) % order.length];
   saveSettings(); renderSettings(); render();
+});
+// 押すたびに 次の選択肢へ（ふつう → 大 → 小 → ふつう…）
+document.getElementById("fontBtn").addEventListener("click", () => {
+  const order = ["m", "l", "s"];
+  settings.font = order[(order.indexOf(settings.font || "m") + 1) % order.length];
+  saveSettings(); renderSettings();
+});
+document.getElementById("themeBtn").addEventListener("click", () => {
+  const order = ["normal", "dark", "hc"];
+  settings.theme = order[(order.indexOf(settings.theme || "normal") + 1) % order.length];
+  saveSettings(); renderSettings();
 });
 document.getElementById("compactBtn").addEventListener("click", () => {
   settings.compact = !settings.compact; saveSettings(); renderSettings();
@@ -4265,10 +4305,11 @@ let resetArmed = false;
 document.getElementById("resetBtn").addEventListener("click", e => {
   if (!resetArmed) {
     resetArmed = true;
-    e.target.textContent = "本当にやり直す？もう一度押すとリセット";
+    e.target.textContent = "⚠ 本当にやり直す？ 3秒以内にもう一度押すとリセット（直前の状態は自動バックアップに残ります）";
     setTimeout(() => { resetArmed = false; e.target.textContent = "最初からやり直す"; }, 3000);
     return;
   }
+  makeAutoBackup("やり直しの直前"); // まちがえて押しても、自動バックアップから戻せるように
   localStorage.removeItem(SAVE_KEY);
   state = newState();
   resetArmed = false;
@@ -4281,7 +4322,10 @@ document.getElementById("resetBtn").addEventListener("click", e => {
 // =====================================================================
 function save() {
   state.lastTime = Date.now();
-  localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+  const json = JSON.stringify(state);
+  localStorage.setItem(SAVE_KEY, json);
+  // 設定タブの一番下に、セーブデータの大きさを表示（目安：スマホの保存の上限は約5MB）
+  document.getElementById("version").textContent = "ちいさな村 ver." + VERSION + "　セーブデータ " + (json.length / 1024).toFixed(1) + "KB";
   debugLog("セーブしました");
 }
 
