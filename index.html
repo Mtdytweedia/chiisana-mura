@@ -62,6 +62,8 @@
   .map.winter { background: linear-gradient(#dfe8ef 0 16%, #f3f5f7 16% 100%); }
   .map.autumn { background: linear-gradient(#f3dfc6 0 16%, #efe3c4 16% 100%); }
   .map.night  { background: linear-gradient(#26324f 0 16%, #4b5a46 16% 100%); }
+  #codexSummary { font-weight: bold; cursor: pointer; }
+  .codex-h { font-size: 13px; margin: 10px 0 2px; color: #4f7a2e; }
   .goal { background: #fffbe9; border: 1px solid #e2b33c; border-radius: 10px; padding: 8px 10px; margin: 8px 0 6px; font-size: 13px; }
   #event button {
     margin: 6px 0 0; text-align: center; font-weight: bold;
@@ -278,6 +280,12 @@
       <div id="achList"></div>
     </details>
 
+    <h2>図鑑</h2>
+    <details id="codexBox" class="legacy">
+      <summary id="codexSummary"></summary>
+      <div id="codexList"></div>
+    </details>
+
     <h2>統計</h2>
     <details id="statsBox" class="legacy">
       <summary><b>📊 統計を見る</b></summary>
@@ -371,7 +379,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "3.4"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "3.5"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -498,7 +506,8 @@ function newState() {
               daily: { last: "", streak: 0 },
               goods: { bread: 0, tools: 0, cloth: 0 },
               souvenirs: {},      // 行事の記念品（転生しても残る）
-              holidayGifts: {} }; // 受け取った行事のおくりもの（例："2026-xmas"） // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              holidayGifts: {},
+              codex: {} };        // 図鑑（転生しても残る） // 受け取った行事のおくりもの（例："2026-xmas"） // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -1248,6 +1257,8 @@ const ACHIEVEMENTS = [
   { key: "bread1k",   name: "パンの香る村",   desc: "パンを1,000ためる",         check: () => state.goods.bread >= 1000 },
   { key: "allgoods",  name: "特産品の村",     desc: "パン・道具・布をそれぞれ100ためる", check: () => GOODS.every(g => state.goods[g.key] >= 100) },
   { key: "souvenir3", name: "行事好き",       desc: "行事の記念品を3つ集める",   check: () => souvenirCount() >= 3 },
+  { key: "codex50",   name: "物知り",         desc: "図鑑を50%うめる",          check: () => { const [a, b] = codexProgress(); return a / b >= 0.5; } },
+  { key: "codex100",  name: "村の百科事典",   desc: "図鑑をすべてうめる",       check: () => { const [a, b] = codexProgress(); return a >= b; } },
   { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
 ];
 
@@ -1319,7 +1330,7 @@ function journey(landKey) {
   // 残すものを取っておく
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
-    souvenirs: state.souvenirs, holidayGifts: state.holidayGifts,
+    souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2160,6 +2171,51 @@ function renderMap() {
     <div class="ach">${night ? "夜" : "昼"}・${currentSeason().name}・${currentWeather().name}${hol ? "・" + hol.name : ""}　建物が増えると、村の様子も変わっていきます</div>`;
 }
 
+
+// =====================================================================
+//  図鑑
+//  これまでに出会った建物・改良・研究・天気・季節・土地・宝物・記念品を記録します。
+//  図鑑は旅立っても消えません。まだ出会っていないものは「？？？」と表示。
+// =====================================================================
+function updateCodex() {
+  const c = state.codex;
+  BUILDINGS.forEach(b => { if (state.seen[b.key]) c["b:" + b.key] = true; });
+  UPGRADES.forEach(u => { if (state.seen[u.key]) c["u:" + u.key] = true; });
+  for (const k in state.research) c["r:" + k] = true;
+  c["w:" + currentWeather().key] = true;
+  c["s:" + currentSeason().key] = true;
+  c["l:" + state.land] = true;
+}
+// 図鑑の各ページ：[見出し, 一覧, 図鑑のキーを作る関数, 名前, 説明]
+function codexPages() {
+  return [
+    ["🏠 建物", BUILDINGS, x => state.codex["b:" + x.key], x => x.name, x => x.desc],
+    ["🔧 改良", UPGRADES, x => state.codex["u:" + x.key], x => x.name, x => x.desc],
+    ["🔬 研究", RESEARCH, x => state.codex["r:" + x.key], x => x.name, x => x.desc],
+    ["🌤 天気", WEATHERS, x => state.codex["w:" + x.key], x => x.name, x => x.text],
+    ["🍃 季節", SEASONS, x => state.codex["s:" + x.key], x => x.name, x => x.text],
+    ["🗺 土地", LANDS, x => state.codex["l:" + x.key], x => x.name, x => x.text],
+    ["💎 宝物", TREASURES, x => state.treasures[x.key], x => x.name, x => "全体の生産 +3%"],
+    ["🎊 行事の記念品", HOLIDAYS, x => state.souvenirs[x.key], x => x.souvenir, x => x.name + "（" + x.from[0] + "/" + x.from[1] + "〜）"],
+  ];
+}
+function codexProgress() {
+  let have = 0, all = 0;
+  codexPages().forEach(([, list, got]) => list.forEach(x => { all++; if (got(x)) have++; }));
+  return [have, all];
+}
+function renderCodex() {
+  const [have, all] = codexProgress();
+  document.getElementById("codexSummary").textContent = "📕 図鑑 " + have + " / " + all + "（" + Math.floor(have / all * 100) + "%）";
+  if (!document.getElementById("codexBox").open) return; // 開いているときだけ描く
+  htmlOf("codexList").value = codexPages().map(([title, list, got, name, desc]) => {
+    const n = list.filter(got).length;
+    return `<h3 class="codex-h">${title}（${n}/${list.length}）</h3>` + list.map(x => got(x)
+      ? `<div class="ach done"><b>${name(x)}</b>　${desc(x)}</div>`
+      : `<div class="ach">？？？</div>`).join("");
+  }).join("");
+}
+
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
   BUILDINGS.concat(UPGRADES).forEach(item => {
@@ -2410,6 +2466,7 @@ function render() {
   renderRequests();
   renderTrade();
   renderGoal();
+  renderCodex();
   renderMap();
   renderGoods();
   renderMonument();
@@ -2548,6 +2605,7 @@ function load() {
     Object.assign(s.goods, saved.goods);
     Object.assign(s.souvenirs, saved.souvenirs);
     Object.assign(s.holidayGifts, saved.holidayGifts);
+    Object.assign(s.codex, saved.codex);
     s.nextRequestAt = saved.nextRequestAt || 0;
     // 万が一、数字が壊れていた（NaN や 無限大、保存で null になったもの）ら 0 に直す
     const fix = obj => { for (const k in obj) if (typeof obj[k] !== "number" || !isFinite(obj[k])) obj[k] = 0; };
@@ -2616,6 +2674,7 @@ setInterval(() => {
   checkSeason();
   checkWeather();
   checkHoliday();
+  updateCodex();
   checkNewThings();
   render();
 }, 200);
