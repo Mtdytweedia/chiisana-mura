@@ -250,6 +250,10 @@
   .guide details > summary { cursor: pointer; padding: 4px 0; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
+  .shelf { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+  .shelf-item { background: #f6efe0; border-radius: 8px; padding: 3px 8px; font-size: 13px; }
+  .shelf-item.empty { color: #b9ab92; }
+  body.theme-dark .shelf-item { background: #2d2a25; }
   .play-stage { font-size: 26px; letter-spacing: 2px; text-align: center; padding: 6px 0; word-break: break-all; }
   .hearts { color: #d9534f; font-size: 12px; }
   .person-row { padding: 4px 0; border-bottom: 1px dashed #e3d9c6; font-size: 13px; }
@@ -606,7 +610,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "8.2"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "8.3"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -758,6 +762,7 @@ function newState() {
               favorAt: 0,        // 次のおねがいが出る時刻
               bonds: {},
               play: { slot: "", n: 0, done: false }, // 季節のあそび（季節ごとに1回）
+              playMemo: {},      // 季節のあそびの思い出（季節ごとに完成させた回数。旅立っても残る）
               friendGiftDay: "", // 親友から贈り物をもらった日         // 村人ごとのなかよし度（おねがいをかなえた回数）     // あいさつ済みの時間帯（30分ごとに新しい村人が話しかけてくる）
               monument: 0,
               daily: { last: "", streak: 0 },
@@ -901,6 +906,7 @@ function globalParts() {
     ["🎖 週の勲章（1つ +1%）",      1 + WEEKLY_MEDAL_BONUS * (state.stats.weeklyMedals || 0)],
     ["🐪 珍品（1つ +1%）",          1 + CURIO_BONUS * curioCount()],
     ["🎀 季節の飾り（1つ +1%）",    1 + DECOR_BONUS * decorCount()],
+    ["🗄 四季の思い出（そろうと +2%）", playMemoKinds() >= 4 ? 1 + PLAY_MEMO_BONUS : 1],
     ["💞 親友（1人 +0.5%）",        1 + FRIEND_BONUS * Math.min(friendList().length, FRIEND_MAX)],
     ["🎆 祭りなど（時間限定）",     boostActive() ? state.boost.mult : 1],
   ];
@@ -2029,6 +2035,8 @@ const ACHIEVEMENTS = [
   { key: "landq3",    name: "旅する語り部",   desc: "土地の物語を3つ完結させる",  check: () => QUESTS.filter(q => q.land && state.questsDone[q.key]).length >= 3 },
   { key: "decor12",   name: "四季の村",       desc: "季節の飾りを12種類すべて集める", check: () => decorCount() >= DECORS.length },
   { key: "riddle10",  name: "なぞとき名人",   desc: "旅人のなぞかけに10問正解する", check: () => (state.stats.riddlesRight || 0) >= 10 },
+  { key: "play4",     name: "四季のあそび名人", desc: "季節のあそびを4種類すべて完成させる", check: () => playMemoKinds() >= 4 },
+  { key: "play20",    name: "あそびの達人",   desc: "季節のあそびを合計20回完成させる", check: () => (state.stats.seasonPlays || 0) >= 20 },
   { key: "bday1",     name: "おめでとう！",   desc: "仲間の誕生日をお祝いする",   check: () => Object.keys(state.birthdays).length >= 1 },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
@@ -2138,7 +2146,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds, friendGiftDay: state.friendGiftDay, play: state.play,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds, friendGiftDay: state.friendGiftDay, play: state.play, playMemo: state.playMemo,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -3546,6 +3554,18 @@ const SEASON_PLAYS = {
   autumn: { name: "🍂 落ち葉ひろい", need: 8,  verb: "落ち葉をひろう",   done: "焼きいもができた！🍠", stage: n => "🍂".repeat(8 - n) + "🧺" + (n ? "×" + n : "") },
   winter: { name: "⛄ 雪だるま作り", need: 10, verb: "雪玉をころがす",   done: "りっぱな雪だるまが完成！", stage: n => n >= 10 ? "⛄" : "⚪".repeat(Math.ceil(n / 2) || 1) + " " + "❄️".repeat(3) },
 };
+// 思い出の記念品（8.3）。完成させるたびに棚に飾られ、4種そろうと生産 +2%
+const PLAY_MEMOS = { spring: "🌼 花かんむり", summer: "📷 花火の写真", autumn: "🍠 焼きいも", winter: "🎩 雪だるまの帽子" };
+const PLAY_MEMO_BONUS = 0.02;
+function playMemoKinds() { return Object.keys(state.playMemo || {}).filter(k => state.playMemo[k] > 0).length; }
+function playShelfHtml() {
+  const cells = Object.keys(PLAY_MEMOS).map(k => {
+    const n = (state.playMemo || {})[k] || 0;
+    return n ? `<span class="shelf-item">${PLAY_MEMOS[k]}${n > 1 ? " ×" + n : ""}</span>` : `<span class="shelf-item empty">❔</span>`;
+  }).join("");
+  const all = playMemoKinds() >= 4;
+  return `<div class="item-desc" style="margin-top:6px">🗄 思い出の棚（${playMemoKinds()} / 4）${all ? "　四季がそろった！ 生産 +" + PLAY_MEMO_BONUS * 100 + "%" : "　4種そろうと生産 +" + PLAY_MEMO_BONUS * 100 + "%"}</div><div class="shelf">${cells}</div>`;
+}
 function seasonPlayUnlocked() { return state.built.house >= 3; }
 // 今の季節のあそびの進み具合（季節が変わったら、最初から）
 function seasonPlayState() {
@@ -3573,6 +3593,11 @@ function seasonPlayTap(x, y) {
     const gift = seasonPlayReward();
     for (const k in gift) { state.res[k] += gift[k]; earn(k, gift[k]); }
     state.stats.seasonPlays = (state.stats.seasonPlays || 0) + 1;
+    if (!state.playMemo) state.playMemo = {};
+    const sk = currentSeason().key;
+    const first = !state.playMemo[sk];
+    state.playMemo[sk] = (state.playMemo[sk] || 0) + 1;
+    if (first) addLog("🗄 思い出の棚に「" + PLAY_MEMOS[sk] + "」を飾った。" + (playMemoKinds() >= 4 ? "四季の思い出がそろった！（生産 +" + PLAY_MEMO_BONUS * 100 + "%）" : ""));
     addLog("🎐 " + def.name + "：" + def.done + " ごほうび：" + lootText(gift, "・"));
     floatText(x, y, def.done);
     sfx("coin");
@@ -3588,7 +3613,7 @@ function renderSeasonPlay() {
     ${ps.done
       ? `<div class="item-desc">✨ ${def.done}　次の季節まで ${coarseTime(secToNextSeason())}</div>`
       : `<button data-play="1">${def.verb}（${ps.n} / ${def.need}）</button>
-         <div class="item-desc">完成すると ${lootText(seasonPlayReward(), "・")} がもらえます</div>`}`;
+         <div class="item-desc">完成すると ${lootText(seasonPlayReward(), "・")} がもらえます</div>`}` + playShelfHtml();
 }
 document.getElementById("seasonPlay").addEventListener("click", e => {
   const b = e.target.closest("button[data-play]");
