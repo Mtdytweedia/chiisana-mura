@@ -209,7 +209,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "1.7"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "1.8"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -833,6 +833,49 @@ document.getElementById("legacy").addEventListener("click", e => {
   journey();
 });
 
+
+// =====================================================================
+//  村の物語（テキスト演出）
+//  ・村の格が上がると、その時代の短い物語がログに流れます
+//  ・開いている間、ときどき村人のひとことが聞こえます
+// =====================================================================
+const RANK_STORIES = [
+  "",
+  "焚き火のまわりに、小さな小屋がいくつか並んだ。旅人がひとり、足を止めた。",
+  "子どもの笑い声が聞こえるようになった。井戸を掘ろうという話が出ている。",
+  "村に名前がついた。広場では毎週、小さな市が開かれる。",
+  "石畳の道ができ、遠くの町から商人がやってくる。夜には灯りがともる。",
+  "丘の上の城が見守る町。旅芸人の歌が、城下に響いている。",
+  "王都と呼ばれるようになった。各地から職人と学者が集まってくる。",
+  "国の名が、遠い海の向こうにまで知られるようになった。",
+  "吟遊詩人たちは、森のはずれの小さな野営地から始まったこの国の物語を歌い継いでいる。",
+];
+// 村人のひとこと。{rank} は今の村の格、{house} は家の数に置きかわります
+const CHATTER = [
+  ["子ども", "きこりのおじさん、今日も早起きだね！"],
+  ["きこり", "この森の木は、切っても切ってもまた生えてくるんだ。"],
+  ["石工", "いい石が出た。これで丈夫な壁が作れる。"],
+  ["農家", "今年の麦は出来がいい。祭りが楽しみだ。"],
+  ["旅人", "{rank}か。いいところだね、しばらく泊まっていこう。"],
+  ["おばあさん", "家が{house}軒にもなったのかい。昔は焚き火ひとつだったのにねえ。"],
+  ["商人", "金貨の音は、いつ聞いてもいいものですな。"],
+  ["猫", "にゃあ。"],
+  ["見張り", "異常なし。今日も平和だ。"],
+  ["吟遊詩人", "この村の歌を作っているところさ。題名はまだない。"],
+  ["パン屋", "焼きたてだよ！ひとつどうだい？"],
+  ["学者", "この土地の地層は実に興味深い。"],
+];
+const CHATTER_INTERVAL_SEC = 90;
+let nextChatterAt = Date.now() + 30000 / SPEED;
+
+function updateChatter() {
+  if (Date.now() < nextChatterAt) return;
+  nextChatterAt = Date.now() + CHATTER_INTERVAL_SEC * (0.7 + Math.random() * 0.6) * 1000 / SPEED;
+  const [who, text] = CHATTER[Math.floor(Math.random() * CHATTER.length)];
+  const line = text.replace("{rank}", RANKS[state.rankIndex].name).replace("{house}", state.built.house);
+  addLog("💬 " + who + "「" + line + "」");
+}
+
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
   BUILDINGS.concat(UPGRADES).forEach(item => {
@@ -848,6 +891,7 @@ function checkNewThings() {
   if (idx > state.rankIndex) {
     state.rankIndex = idx;
     addLog("🎉 村が「" + RANKS[idx].name + "」に成長した！");
+    if (RANK_STORIES[idx]) addLog("📖 " + RANK_STORIES[idx]);
     if (gameStarted) { showBanner("🎉 " + RANKS[idx].name + "に成長！"); vibrate([40, 60, 80]); }
   }
 }
@@ -1219,6 +1263,7 @@ setInterval(() => {
   else advance(sec * SPEED);
   updateEvents();
   checkAchievements();
+  updateChatter();
   checkNewThings();
   render();
 }, 200);
