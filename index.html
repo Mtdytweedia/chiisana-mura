@@ -226,6 +226,8 @@
   .todo-row { display: flex; justify-content: space-between; width: 100%; margin: 3px 0; padding: 8px 10px; font-size: 14px; background: #f4efe3; text-align: left; }
   .todo-row.ready { background: #fff1c2; font-weight: bold; }
   .todo-st { font-size: 12px; color: #6b5a40; }
+  .album-page { border-bottom: 1px dashed #d8cfbd; padding: 6px 0; }
+  .album-pic { font-size: 20px; letter-spacing: 1px; background: #eef5e4; border-radius: 8px; padding: 4px 6px; margin: 4px 0; word-break: break-all; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
   /* 説明をかくす（設定「カードを小さく」） */
@@ -373,6 +375,10 @@
     <details id="chronBox" class="legacy">
       <summary id="chronSum"><b>🏛 村の歩み（年表と今月のまとめ）</b></summary>
       <div id="chronicle"></div>
+    </details>
+    <details id="albumBox" class="legacy" hidden>
+      <summary id="albumSum"><b>📸 村の記念アルバム</b></summary>
+      <div id="album"></div>
     </details>
 
     <h2>実績</h2>
@@ -661,6 +667,8 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              runStart: Date.now(), // この村を始めた時刻（旅立つと新しくなる）
+              album: [],          // 村の記念アルバム（旅立つたびに1ページ、転生しても残る）
               renovated: {},      // 改築した建物（転生でリセット）
               fest: null,         // 今週の大祭の準備（転生しても残る）
               talkAt: 0,          // 最後に仲間とおしゃべりした時刻（転生しても残る）
@@ -1881,12 +1889,13 @@ function canJourney() { return state.built.castle >= 1; }
 function journey(landKey) {
   makeAutoBackup("旅立ちの直前");
   const gain = pendingLegacy();
+  addAlbumPage(gain); // 旅立つ前の村の姿を、記念アルバムに残す
   if (state.expedition) addLog("🎒 遠征中の村人たちも、旅立ちに合わせて村に戻ってきた。");
   // 残すものを取っておく
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2241,6 +2250,46 @@ document.getElementById("autoBuy").addEventListener("click", e => {
   addLog(state.autoBuy ? "🤖 村長に建設をまかせた。" : "🤖 建設は自分でやることにした。");
   render(); save();
 });
+
+// =====================================================================
+//  村の記念アルバム
+//  旅立つときに、その村の最後の姿（名前・土地・格・建物の数・村の絵）を1ページ残します。
+// =====================================================================
+// 村の絵：建物の絵文字を、数に合わせて最大3つずつならべる
+function albumPicture() {
+  return MAP_TILES.map(([key, emoji]) => {
+    const n = state.built[key] || 0;
+    return n > 0 ? emoji.repeat(Math.min(3, Math.ceil(Math.log10(n + 1)))) : "";
+  }).join("");
+}
+function addAlbumPage(gain) {
+  state.album.push({
+    no: state.legacy.journeys + 1,
+    name: state.villageName || "ちいさな村",
+    land: LANDS.find(l => l.key === state.land).name,
+    rank: RANKS[state.rankIndex].name,
+    built: totalBuilt(),
+    days: Math.max(0, (Date.now() - (state.runStart || Date.now())) / 86400000),
+    monument: state.monument,
+    gain,
+    pic: albumPicture(),
+    date: Date.now(),
+  });
+}
+function renderAlbum() {
+  const pages = state.album;
+  document.getElementById("albumBox").hidden = pages.length === 0;
+  if (!pages.length) return;
+  htmlOf("albumSum").value = "<b>📸 村の記念アルバム（" + pages.length + "ページ）</b>";
+  htmlOf("album").value = pages.slice().reverse().map(p => {
+    const d = new Date(p.date);
+    return `<div class="album-page">
+      <div class="diary-date">第${p.no}の村「${escapeHtml(p.name)}」　${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} 旅立ち</div>
+      <div class="album-pic">${p.pic || "🌱"}</div>
+      <div class="item-desc">${p.land}・村の格「${p.rank}」・建物 ${p.built}・${p.days.toFixed(1)}日・記念碑 ${p.monument}段階・伝承 +${p.gain}</div>
+    </div>`;
+  }).join("");
+}
 
 // =====================================================================
 //  村の歩み（年表）
@@ -3941,6 +3990,7 @@ function render() {
   renderAchievements();
   renderLegacy();
   renderWeekly();
+  renderAlbum();
   renderRenovate();
   renderFest();
   renderTalk();
@@ -4092,6 +4142,8 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    s.runStart = saved.runStart || saved.lastTime || Date.now();
+    if (Array.isArray(saved.album)) s.album = saved.album;
     Object.assign(s.renovated, saved.renovated);
     s.fest = saved.fest || null;
     s.talkAt = saved.talkAt || 0;
