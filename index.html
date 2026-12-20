@@ -60,6 +60,9 @@
   .buy-mode { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px; }
   .buy-mode button { text-align: center; padding: 6px; font-size: 13px; background: #e8e0cf; margin: 0; }
   .buy-mode button.active { background: #6b8e4e; color: #fff; font-weight: bold; }
+  .job-row { display: grid; grid-template-columns: 1fr 44px 44px; gap: 6px; align-items: center; margin-top: 6px; }
+  .job-row button, .job-tools button { margin: 0; text-align: center; background: #e8e0cf; padding: 8px; }
+  .job-tools { display: grid; grid-template-columns: 2fr 1fr; gap: 6px; margin-top: 8px; }
   .legacy { background: #fff; border-radius: 10px; padding: 10px 12px; font-size: 13px; }
   button.journey { margin: 8px 0; text-align: center; font-weight: bold; color: #fff;
                    background: linear-gradient(90deg, #5b8fb9, #b07cc6); }
@@ -172,6 +175,9 @@
   <div id="buildings"></div>
   <div id="buildingPreview"></div>
 
+  <h2>村人の仕事</h2>
+  <div id="jobs" class="legacy"></div>
+
   <h2>改良（1回だけ買える）</h2>
   <div id="upgrades"></div>
   <div id="upgradePreview"></div>
@@ -210,7 +216,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "1.9"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "2.0"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -240,7 +246,7 @@ const BUILDINGS = [
     cost: { wood: 30 }, growth: 1.2, produce: { stone: 0.4 }, unlock: { wood: 20 } },
   { key: "farm", name: "畑", desc: "食料を育てる",
     cost: { wood: 40, stone: 20 }, growth: 1.22, produce: { food: 0.5 }, unlock: { stone: 10 } },
-  { key: "house", name: "家", desc: "村人が増え、全体の生産が +10%",
+  { key: "house", name: "家", desc: "村人が2人増え、全体の生産が +10%",
     cost: { wood: 80, stone: 50, food: 30 }, growth: 1.35, produce: {}, unlock: { food: 15 } },
   { key: "warehouse", name: "倉庫", desc: "留守の間に村が進む時間が +2時間（最大48時間）",
     cost: { wood: 200, stone: 150 }, growth: 1.5, produce: {}, unlock: { house: 1 } },
@@ -313,7 +319,8 @@ function newState() {
               // 統計（転生しても消えない） earned=これまでの合計、runEarned=今の村での合計
               stats: { taps: 0, events: 0, earned: {}, runEarned: {}, longestAwaySec: 0 },
               achievements: {},   // 達成した実績（転生しても消えない）
-              legacy: { points: 0, journeys: 0 } }; // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              legacy: { points: 0, journeys: 0 },  // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              jobs: {} };  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -477,7 +484,7 @@ function ratesPerSec() {
     for (const k in b.produce) {
       const amount = b.produce[k] * n;
       // 増える量には倍率をかけ、減る量（市場の食料消費）にはかけない
-      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g * seasonMult(k) : amount;
+      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g * seasonMult(k) * jobMult(k) : amount;
     }
   });
   return rates;
@@ -509,7 +516,7 @@ function advance(sec) {
       // 市場の分だけ差し引いて計算し直す
       const mk = BUILDINGS.find(b => b.key === "market");
       const full = (mk.produce[k] || 0) * state.built.market *
-        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() * seasonMult(k) : 1);
+        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() * seasonMult(k) * jobMult(k) : 1);
       r = r - full + full * marketRatio;
     }
     const before = state.res[k];
@@ -715,9 +722,9 @@ function scheduleNextEvent() {
 // イベントのボタンを描く
 function renderEvent() {
   const box = document.getElementById("event");
-  if (!currentEvent) { box.innerHTML = ""; return; }
+  if (!currentEvent) { htmlOf("event").value = ""; return; }
   const left = Math.ceil((currentEvent.expires - Date.now()) / 1000);
-  box.innerHTML = `<button id="eventBtn">${currentEvent.ev.title}
+  htmlOf("event").value = `<button id="eventBtn">${currentEvent.ev.title}
     <span class="event-sub">${currentEvent.ev.sub}（あと${left}秒）</span></button>`;
 }
 
@@ -793,7 +800,7 @@ function renderAchievements() {
     "（生産 +" + Math.round(ACHIEVEMENT_BONUS * 100 * achievementCount()) + "%）";
   // 一覧は開いているときだけ描き直す（毎回描くと重いため）
   if (!document.getElementById("achBox").open) return;
-  document.getElementById("achList").innerHTML = ACHIEVEMENTS.map(a => {
+  htmlOf("achList").value = ACHIEVEMENTS.map(a => {
     const done = state.achievements[a.key];
     return `<div class="ach ${done ? "done" : ""}">${done ? "🏆" : "・"} <b>${a.name}</b>　${a.desc}</div>`;
   }).join("") + `<div class="ach">タップ ${state.stats.taps.toLocaleString()}回 ／ イベント ${state.stats.events}回</div>`;
@@ -856,7 +863,7 @@ function renderLegacy() {
   const gain = pendingLegacy();
   const perksHtml = PERKS.map(p => `<div class="ach ${hasPerk(p.need) ? "done" : ""}">
       ${hasPerk(p.need) ? "📜" : "🔒"} <b>${p.name}</b>（旅立ち${p.need}回目）　${p.desc}</div>`).join("");
-  box.innerHTML = `
+  htmlOf("legacy").value = `
     <div>伝承ポイント：<b>${state.legacy.points}</b>（生産 +${Math.round(LEGACY_BONUS * 100 * state.legacy.points)}%）　旅立ち ${state.legacy.journeys}回</div>
     ${canJourney()
       ? `<button id="journeyBtn" class="journey">🧭 新天地へ旅立つ（伝承ポイント +${gain}）
@@ -921,6 +928,78 @@ function updateChatter() {
   const line = text.replace("{rank}", RANKS[state.rankIndex].name).replace("{house}", state.built.house);
   addLog("💬 " + who + "「" + line + "」");
 }
+
+
+// =====================================================================
+//  村人の仕事
+//  家1軒につき村人が2人増えます（最初から2人いる）。
+//  仕事を割り振ると、その資源の生産が1人につき数%上がります。
+//  季節に合わせて割り振りを変えると、より効率よく育ちます。
+// =====================================================================
+const JOBS = [
+  { key: "wood",  name: "🪓 きこり", rate: 0.08, desc: "木の生産 +8%/人" },
+  { key: "stone", name: "⛏ 石工",   rate: 0.08, desc: "石の生産 +8%/人" },
+  { key: "food",  name: "🌾 農夫",   rate: 0.08, desc: "食料の生産 +8%/人" },
+  { key: "gold",  name: "🪙 商人",   rate: 0.05, desc: "金貨の生産 +5%/人" },
+];
+function villagerTotal() { return 2 + 2 * state.built.house; }
+function villagersAssigned() { return JOBS.reduce((a, j) => a + (state.jobs[j.key] || 0), 0); }
+function villagersFree() { return villagerTotal() - villagersAssigned(); }
+function jobMult(key) {
+  const j = JOBS.find(x => x.key === key);
+  return j ? 1 + j.rate * (state.jobs[key] || 0) : 1;
+}
+
+function renderJobs() {
+  const rows = JOBS.map(j => `
+    <div class="job-row">
+      <div><b>${j.name}</b> ${state.jobs[j.key] || 0}人<div class="item-desc">${j.desc}（今 ×${jobMult(j.key).toFixed(2)}）</div></div>
+      <button data-job="${j.key}" data-d="-1">−</button>
+      <button data-job="${j.key}" data-d="1">＋</button>
+    </div>`).join("");
+  htmlOf("jobs").value = `
+    <div>村人 ${villagerTotal()}人（のんびり中 ${villagersFree()}人）</div>
+    ${rows}
+    <div class="job-tools">
+      <button data-jobtool="auto">季節に合わせておまかせ</button>
+      <button data-jobtool="clear">全員休む</button>
+    </div>`;
+}
+
+// 季節に合わせておまかせ：今いちばん伸ばしたい資源に多めに割り振る
+function autoAssignJobs() {
+  const total = villagerTotal();
+  const rates = ratesPerSec();
+  // 今の生産量 × 価値 の大きい資源ほど、割り振る効果が大きい
+  const weights = JOBS.map(j => Math.max(rates[j.key], 0) * VALUE_WEIGHT[j.key] * j.rate);
+  const sum = weights.reduce((a, b) => a + b, 0);
+  state.jobs = {};
+  if (sum === 0) { state.jobs.wood = total; return; }
+  let left = total;
+  JOBS.forEach((j, i) => { const n = Math.floor(total * weights[i] / sum); state.jobs[j.key] = n; left -= n; });
+  // 端数は一番効果の大きい仕事へ
+  const best = JOBS[weights.indexOf(Math.max(...weights))].key;
+  state.jobs[best] += left;
+}
+
+document.getElementById("jobs").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.job) {
+    const k = b.dataset.job, d = Number(b.dataset.d);
+    const cur = state.jobs[k] || 0;
+    if (d > 0 && villagersFree() <= 0) return;   // 空いている村人がいない
+    if (d < 0 && cur <= 0) return;
+    state.jobs[k] = cur + d;
+  } else if (b.dataset.jobtool === "auto") {
+    autoAssignJobs();
+    addLog("👥 村人たちが季節に合わせて仕事を分担した。");
+  } else if (b.dataset.jobtool === "clear") {
+    state.jobs = {};
+  }
+  pop(b);
+  render(); save();
+});
 
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
@@ -1078,6 +1157,20 @@ function previewHtml(list, max) {
 // =====================================================================
 //  画面の表示
 // =====================================================================
+
+// 中身が変わったときだけ画面を書きかえる仕組み。
+// 毎回書きかえると、ボタンを押している最中にボタンが作り直されて
+// タップが効かないことがあるため。使い方： htmlOf("id").value = "<p>…</p>";
+const htmlCache = {};
+function htmlOf(id) {
+  return {
+    set value(html) {
+      if (htmlCache[id] === html) return;
+      htmlCache[id] = html;
+      document.getElementById(id).innerHTML = html;
+    }
+  };
+}
 function render() {
   const rates = ratesPerSec();
   const total = Object.values(state.built).reduce((a, b) => a + b, 0);
@@ -1089,7 +1182,7 @@ function render() {
   renderEvent();
 
   // 資源（まだ一度も手に入れていない金貨などは隠す）
-  document.getElementById("resources").innerHTML = RESOURCES
+  htmlOf("resources").value = RESOURCES
     .filter(r => r.key === "wood" || r.key === "stone" || state.res[r.key] > 0 || rates[r.key] !== 0)
     .map(r => `
       <div>
@@ -1110,7 +1203,7 @@ function render() {
     : `<div class="item-wait">あと ${timeText(secondsToAfford(cost, rates))}</div>`;
 
   // 建物のボタン（見えるものだけ）
-  document.getElementById("buildings").innerHTML = BUILDINGS
+  htmlOf("buildings").value = BUILDINGS
     .filter(b => state.seen[b.key])
     .map(b => {
       const count = buyCount(b);
@@ -1126,11 +1219,11 @@ function render() {
         </button>`;
     }).join("");
   // 次の建物の予告（1つ）
-  document.getElementById("buildingPreview").innerHTML = previewHtml(BUILDINGS, 1);
+  htmlOf("buildingPreview").value = previewHtml(BUILDINGS, 1);
 
   // 改良のボタン（見えていて、まだ買っていないものだけ）
   const ups = UPGRADES.filter(u => state.seen[u.key] && !state.upgrades[u.key]);
-  document.getElementById("upgrades").innerHTML = ups.length === 0
+  htmlOf("upgrades").value = ups.length === 0
     ? '<div class="item-desc">今はありません</div>'
     : ups.map(u => `
         <button data-upgrade="${u.key}" class="${u.key === rec ? "recommend" : ""}" ${canAfford(u.cost) ? "" : "disabled"}>
@@ -1140,13 +1233,14 @@ function render() {
           ${waitHtml(u.cost)}
         </button>`).join("");
   // 次の改良の予告（2つ）
-  document.getElementById("upgradePreview").innerHTML = previewHtml(UPGRADES, 2);
+  htmlOf("upgradePreview").value = previewHtml(UPGRADES, 2);
 
+  renderJobs();
   renderAchievements();
   renderLegacy();
 
   // ログ
-  document.getElementById("log").innerHTML = state.log.map(t => "<p>" + t + "</p>").join("");
+  htmlOf("log").value = state.log.map(t => "<p>" + t + "</p>").join("");
 }
 
 // =====================================================================
@@ -1260,6 +1354,7 @@ function load() {
     }
     Object.assign(s.achievements, saved.achievements);
     if (saved.legacy) Object.assign(s.legacy, saved.legacy);
+    Object.assign(s.jobs, saved.jobs);
     state = s;
     return true;
   } catch (err) {
