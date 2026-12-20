@@ -94,6 +94,8 @@
   .trade-row button.on { background: #6b8e4e; color: #fff; font-weight: bold; }
   #requests button, #trade .job-tools button { background: #e8e0cf; }
   #requests button:first-child:not(:disabled) { background: #6b8e4e; color: #fff; font-weight: bold; }
+  #monument button { background: #f5f1e8; margin-top: 6px; }
+  .stat-row { display: flex; justify-content: space-between; font-size: 13px; padding: 3px 0; border-bottom: 1px dotted #e8e0cf; }
   #research button { background: #f5f1e8; }
   #expedition button:not(.journey) { background: #f5f1e8; }
   .job-row { display: grid; grid-template-columns: 1fr 44px 44px; gap: 6px; align-items: center; margin-top: 6px; }
@@ -220,6 +222,9 @@
     <h2>研究</h2>
     <div id="research" class="legacy"></div>
 
+    <h2>記念碑</h2>
+    <div id="monument" class="legacy"></div>
+
     <h2>交易所</h2>
     <div id="trade" class="legacy"></div>
   </section>
@@ -246,6 +251,12 @@
     <details id="achBox">
       <summary id="achSummary"></summary>
       <div id="achList"></div>
+    </details>
+
+    <h2>統計</h2>
+    <details id="statsBox" class="legacy">
+      <summary><b>📊 統計を見る</b></summary>
+      <div id="statsList"></div>
     </details>
 
     <h2>旅立ち（転生）</h2>
@@ -310,7 +321,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "2.6"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "2.7"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -423,7 +434,8 @@ function newState() {
               requests: [], nextRequestAt: 0, // 依頼掲示板
               research: {},
               land: "plains",       // 今の村がある土地の種類
-              villageName: "" };    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              villageName: "",
+              monument: 0 };        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -512,6 +524,7 @@ function globalMult() {
   m *= Math.pow(1.5, state.built.castle);  // お城1つにつき 1.5倍
   m *= Math.pow(1.25, state.built.cathedral); // 大聖堂1つにつき 1.25倍
   m *= achievementMult();                   // 実績1つにつき +2%
+  m *= Math.pow(MONUMENT_MULT, state.monument); // 記念碑1段階につき 1.5倍
   m *= 1 + LEGACY_BONUS * state.legacy.points; // 伝承ポイント1につき +10%
   m *= 1 + TREASURE_BONUS * Object.keys(state.treasures).length; // 宝物1つにつき +3%
   if (boostActive()) m *= state.boost.mult; // イベント「豊作の祭り」中
@@ -974,6 +987,7 @@ const ACHIEVEMENTS = [
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
+  { key: "monument",  name: "語り継がれる国", desc: "記念碑を完成させる",       check: () => state.monument >= 5 },
   { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
 ];
 
@@ -1617,6 +1631,93 @@ document.getElementById("nameBtn").addEventListener("click", () => {
   save(); render();
 });
 
+
+// =====================================================================
+//  記念碑（後半の大きな目標）
+//  お城を建てると工事を始められます。全5段階。
+//  1段階できるごとに全体の生産 ×1.5（転生でリセット）。
+//  5段階すべて完成すると、伝承ポイント +10 のごほうび。
+// =====================================================================
+const MONUMENT_MULT = 1.5;
+const MONUMENT_STAGES = [
+  { name: "土台",       story: "広場の真ん中に、大きな石の土台が据えられた。" },
+  { name: "柱",         story: "空に向かって、白い柱が立ち並んだ。" },
+  { name: "彫刻",       story: "職人たちが、村の歴史を柱に刻んでいる。" },
+  { name: "屋根",       story: "金色の屋根がかかり、遠くからでも見えるようになった。" },
+  { name: "灯火",       story: "記念碑のてっぺんに、消えない灯がともった。この国は永遠に語り継がれるだろう。" },
+];
+const MONUMENT_BASE = { wood: 1e7, stone: 1e7, gold: 1e6, knowledge: 1000 };
+const MONUMENT_GROWTH = 20;
+function monumentCost() {
+  const c = {};
+  for (const k in MONUMENT_BASE) c[k] = MONUMENT_BASE[k] * Math.pow(MONUMENT_GROWTH, state.monument);
+  return c;
+}
+function buildMonument() {
+  if (state.built.castle < 1 || state.monument >= MONUMENT_STAGES.length) return;
+  const cost = monumentCost();
+  if (!canAfford(cost)) return;
+  pay(cost);
+  const st = MONUMENT_STAGES[state.monument];
+  state.monument++;
+  addLog("🗿 記念碑の「" + st.name + "」が完成した。" + st.story + "（生産 ×" + MONUMENT_MULT + "）");
+  if (state.monument === MONUMENT_STAGES.length) {
+    state.legacy.points += 10;
+    addLog("✨ 記念碑が完成した！ 伝承ポイント +10");
+    showBanner("🗿 記念碑 完成！ 伝承 +10");
+  } else {
+    showBanner("🗿 記念碑「" + st.name + "」完成");
+  }
+  vibrate([40, 40, 80]);
+}
+function renderMonument() {
+  if (state.built.castle < 1) { htmlOf("monument").value = '<div class="item-desc">🔒 お城を建てると工事を始められます</div>'; return; }
+  const done = MONUMENT_STAGES.slice(0, state.monument).map(st => "✅ " + st.name).join("　");
+  if (state.monument >= MONUMENT_STAGES.length) {
+    htmlOf("monument").value = `<div>${done}</div><div class="item-effect">記念碑は完成しています（生産 ×${Math.pow(MONUMENT_MULT, state.monument).toFixed(2)}）</div>`;
+    return;
+  }
+  const cost = monumentCost();
+  const st = MONUMENT_STAGES[state.monument];
+  const rates = ratesPerSec();
+  htmlOf("monument").value = `
+    <div>${done || "まだ何もない広場"}</div>
+    <button id="monumentBtn" ${canAfford(cost) ? "" : "disabled"}>
+      <div class="item-title">🗿 第${state.monument + 1}段階「${st.name}」をつくる</div>
+      <div class="item-desc">完成すると全体の生産 ×${MONUMENT_MULT}${state.monument === 4 ? "、さらに伝承ポイント +10" : ""}</div>
+      <div class="item-cost">${costText(cost)}</div>
+      ${canAfford(cost) ? "" : `<div class="item-wait">あと ${timeText(secondsToAfford(cost, rates))}</div>`}
+    </button>`;
+}
+document.getElementById("monument").addEventListener("click", e => {
+  if (!e.target.closest("#monumentBtn")) return;
+  buildMonument();
+  checkNewThings(); render(); save();
+});
+
+// =====================================================================
+//  統計
+// =====================================================================
+function renderStats() {
+  if (!document.getElementById("statsBox").open) return; // 開いているときだけ描く
+  const st = state.stats;
+  const h = Math.floor((st.playSec || 0) / 3600), m = Math.floor(((st.playSec || 0) % 3600) / 60);
+  const rows = [
+    ["遊んだ時間（開いていた時間）", h + "時間" + m + "分"],
+    ["タップ", st.taps.toLocaleString() + "回"],
+    ["受け取ったイベント", st.events + "回"],
+    ["届けた依頼", (st.requests || 0) + "件"],
+    ["遠征", (st.expeditions || 0) + "回"],
+    ["旅立ち", state.legacy.journeys + "回"],
+    ["宝物", Object.keys(state.treasures).length + " / " + TREASURES.length],
+    ["実績", achievementCount() + " / " + ACHIEVEMENTS.length],
+    ["最も長い留守", timeText(st.longestAwaySec || 0)],
+  ];
+  RESOURCES.forEach(r => rows.push(["これまでに集めた" + r.name, fmt(st.earned[r.key] || 0)]));
+  rows.push(["全体の生産倍率", "×" + fmt(globalMult())]);
+  htmlOf("statsList").value = rows.map(([a, b]) => `<div class="stat-row"><span>${a}</span><b>${b}</b></div>`).join("");
+}
+
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
   BUILDINGS.concat(UPGRADES).forEach(item => {
@@ -1856,6 +1957,8 @@ function render() {
   renderName();
   renderRequests();
   renderTrade();
+  renderMonument();
+  renderStats();
   renderResearch();
   renderDots();
   renderExpedition();
@@ -1984,6 +2087,7 @@ function load() {
     Object.assign(s.research, saved.research);
     s.land = saved.land || "plains";
     s.villageName = saved.villageName || "";
+    s.monument = saved.monument || 0;
     s.nextRequestAt = saved.nextRequestAt || 0;
     state = s;
     return true;
@@ -2041,7 +2145,7 @@ setInterval(() => {
   lastTick = now;
   // スマホがスリープしていた等で大きく時間が空いたときは、留守扱いで処理
   if (sec > 10) { state.lastTime = now - sec * 1000; applyOffline(); }
-  else advance(sec * SPEED);
+  else { advance(sec * SPEED); state.stats.playSec = (state.stats.playSec || 0) + sec; }
   updateEvents();
   checkAchievements();
   updateChatter();
