@@ -506,7 +506,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "5.9"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "6.0"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -3240,6 +3240,8 @@ function renderMap() {
   const skyFill = night ? ["⭐", "　", "✨", "　", "　"] : (w === "sunny" || w === "breeze" ? ["　", "☁️", "　", "　", "🕊"] : ["☁️", "　", "☁️", "　", "　"]);
   const sky = [];
   for (let c = 0; c < MAP_COLS; c++) sky.push(c === 7 ? skyMain : skyFill[(c * 3) % skyFill.length]);
+  if (boostActive()) sky[2] = "🎆";                                       // 祭り（生産アップ）中は花火
+  if (currentEvent && currentEvent.ev.key === "star") sky[4] = "🌠";      // 流れ星が出ている
   // --- 地面 ---
   const nature = { spring: ["🌸", "🌳", "🌷", "🌱"], summer: ["🌳", "🌲", "🌻", "🌿"],
                    autumn: ["🍁", "🌳", "🍂", "🍄"], winter: ["🌲", "⛄️", "❄️", "🌲"] }[se];
@@ -3252,6 +3254,14 @@ function renderMap() {
   if (state.monument > 0) tiles.push("🗿");
   if (hol && hol.key === "xmas") tiles.push("🎄");
   if (hol && hol.key === "shogatsu") tiles.push("🎍");
+  if (Object.keys(state.renovated || {}).length) tiles.push("🏯");          // 改築した建物
+  if (state.fest && state.fest.held) tiles.push("🎪");                      // 今週の大祭をひらいた
+  if (pondUnlocked()) tiles.push("🎣");                                     // 釣り池
+  if (state.caravan && state.built.market > 0) tiles.push("🐪");            // キャラバンが来ている
+  ANIMALS.forEach(a => {                                                    // 牧場の動物（5匹以上なら2マス）
+    const n = state.animals[a.key] || 0;
+    for (let i = 0; i < (n >= 5 ? 2 : n > 0 ? 1 : 0); i++) tiles.push(a.name.split(" ")[0]);
+  });
   MAP_TILES.forEach(([key, emoji, weight]) => {
     const n = state.built[key] || 0;
     const count = n > 0 ? Math.ceil(Math.log2(1 + n) * weight) : 0;
