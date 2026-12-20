@@ -402,7 +402,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "4.1"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "4.2"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -519,7 +519,13 @@ const RANKS = [
   { need: 300, name: "王都" },
   { need: 500, name: "王国" },
   { need: 1000, name: "伝説の国" },
+  { need: 1500, name: "神話の国" },
+  { need: 2000, name: "天空の都" },
+  { need: 3000, name: "星々の王国" },
+  { need: 5000, name: "永遠の楽園" },
 ];
+// 村の格が上がるごとの小さなボーナス（格1つにつき全体の生産 +5%）
+const RANK_BONUS = 0.05;
 
 // =====================================================================
 //  ゲームの状態（セーブされるデータ）
@@ -646,6 +652,7 @@ function globalMult() {
   m *= Math.pow(1.25, state.built.cathedral); // 大聖堂1つにつき 1.25倍
   m *= Math.pow(1.05, state.built.rainbowbridge); // 虹の橋1つにつき 1.05倍
   m *= achievementMult();                   // 実績1つにつき +2%
+  m *= 1 + RANK_BONUS * state.rankIndex;    // 村の格1つにつき +5%
   m *= Math.pow(MONUMENT_MULT, state.monument); // 記念碑1段階につき 1.5倍
   m *= 1 + LEGACY_BONUS * state.legacy.points; // 伝承ポイント1につき +10%
   m *= 1 + TREASURE_BONUS * Object.keys(state.treasures).length; // 宝物1つにつき +3%
@@ -1353,6 +1360,7 @@ const ACHIEVEMENTS = [
   { key: "herolv10",  name: "伝説の仲間",     desc: "仲間のだれかがレベル10になる", check: () => HEROES.some(h => heroLevel(h.key) >= 10) },
   { key: "daikichi3", name: "強運の持ち主",   desc: "おみくじで大吉を3回引く",   check: () => (state.stats.daikichi || 0) >= 3 },
   { key: "synergy3",  name: "まちづくりの妙", desc: "組み合わせボーナスを3つ同時に発動させる", check: () => SYNERGIES.filter(synergyActive).length >= 3 },
+  { key: "rank12",    name: "永遠の楽園",     desc: "村の格「永遠の楽園」にたどりつく", check: () => state.rankIndex >= 12 },
   { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
 ];
 
@@ -1491,6 +1499,10 @@ const RANK_STORIES = [
   "王都と呼ばれるようになった。各地から職人と学者が集まってくる。",
   "国の名が、遠い海の向こうにまで知られるようになった。",
   "吟遊詩人たちは、森のはずれの小さな野営地から始まったこの国の物語を歌い継いでいる。",
+  "人々はこの国の始まりを、もう神話として語る。最初の焚き火の場所には、今も小さな石碑が立っている。",
+  "雲の上まで届く塔が建った。塔のてっぺんからは、旅立ってきたいくつもの土地が見わたせる。",
+  "学者たちは星の海へ船を出す計画を立てている。「次の新天地は、空の向こうかもしれない」",
+  "争いも飢えもない国。子どもたちは今日も、森のはずれで焚き火を囲んで遊んでいる。物語は、ここから何度でも始まる。",
 ];
 // 村人のひとこと。{rank} は今の村の格、{house} は家の数に置きかわります
 const CHATTER = [
