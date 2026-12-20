@@ -2887,6 +2887,19 @@ const QUESTS = [
       { text: "遠めがねのレンズを、旅の商人から買おう。", need: ["gold", 60] },
       { text: "星の地図をつくるには、知識が必要だ。", need: ["knowledge", 60] },
     ] },
+  { key: "school", title: "🏫 村の小さな学校", who: "見習い学者のミナ", map: "🏫", steps: [
+      { text: "「子どもたちに読み書きを教えたいの」 まずは教室の木材を。", need: ["wood", 60] },
+      { text: "暖炉と石の床で、冬でもあたたかい教室に。", need: ["stone", 60] },
+      { text: "教科書を書くための知識を分けてあげよう。", need: ["knowledge", 90] },
+      { text: "お昼ごはんがあれば、子どもたちも元気に通える。", need: ["food", 90] },
+      { text: "黒板とチョークを町から取り寄せよう。", need: ["gold", 90] },
+    ] },
+  { key: "bridge", title: "🌉 川向こうへの橋", who: "渡し守", map: "🌉", steps: [
+      { text: "「舟だけじゃ、もう村人を運びきれん」 橋の土台に石がいる。", need: ["stone", 120] },
+      { text: "橋げたを組む太い木材を。", need: ["wood", 120] },
+      { text: "腕のいい大工を町から呼ぼう。", need: ["gold", 120] },
+      { text: "完成のお祝いに、川向こうの人たちとごちそうを。", need: ["food", 120] },
+    ] },
 ];
 const QUEST_BOOST_MIN = 60;
 function questUnlocked() { return state.built.house >= 3; }
