@@ -52,6 +52,7 @@
   .item-cost { font-size: 13px; }
   .count { float: right; font-weight: bold; }
   /* ランダムイベントのボタン（金色でゆらゆら） */
+  #daily button { margin: 6px 0 0; }
   #event button {
     margin: 6px 0 0; text-align: center; font-weight: bold;
     background: linear-gradient(90deg, #f6d36b, #e2b33c); color: #3b3226;
@@ -197,6 +198,8 @@
     <div class="resources" id="resources"></div>
     <!-- ランダムイベントが起きたとき、ここにボタンが出ます -->
     <div id="event"></div>
+    <!-- 毎日のおくりもの -->
+    <div id="daily"></div>
   </div>
 
   <!-- ===== タブ1：建設 ===== -->
@@ -271,6 +274,7 @@
     <button class="small-btn" id="fxBtn"></button>
     <button class="small-btn" id="vibeBtn"></button>
     <button class="small-btn" id="numBtn"></button>
+    <button class="small-btn" id="soundBtn"></button>
     <div class="item-desc">村の名前（画面の一番上に表示されます）</div>
     <div class="job-tools">
       <input id="nameInput" maxlength="12" placeholder="ちいさな村">
@@ -347,7 +351,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "2.8"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "2.9"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -461,7 +465,8 @@ function newState() {
               research: {},
               land: "plains",       // 今の村がある土地の種類
               villageName: "",
-              monument: 0 };        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              monument: 0,
+              daily: { last: "", streak: 0 } }; // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -787,7 +792,7 @@ function addLog(text) {
 //  設定は state とは別に保存するので、「やり直し」をしても消えません。
 // =====================================================================
 const SETTINGS_KEY = "chiisana-mura-settings";
-const settings = Object.assign({ fx: true, vibe: true },
+const settings = Object.assign({ fx: true, vibe: true, sound: false },
   JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}"));
 function saveSettings() { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
 
@@ -804,6 +809,45 @@ function addFx(el, ms) {
 // 振動（対応しているスマホだけ。ms はミリ秒、配列なら「振動,休み,振動…」）
 function vibrate(pattern) {
   if (settings.vibe && navigator.vibrate) navigator.vibrate(pattern);
+}
+
+
+// =====================================================================
+//  効果音（Web Audio で、その場で音を作って鳴らす。音のファイルは不要）
+//  スマホのブラウザは「画面をタッチするまで音を出せない」決まりがあるので、
+//  最初に鳴らすときに AudioContext（音を鳴らす装置）を作ります。
+// =====================================================================
+let audioCtx = null;
+// 1つの音を鳴らす：freq=高さ(Hz)、start=何秒後に、dur=長さ(秒)、type=音色
+function tone(freq, start, dur, type = "sine", vol = 0.12) {
+  const t = audioCtx.currentTime + start;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t);
+  gain.gain.setValueAtTime(vol, t);
+  gain.gain.exponentialRampToValueAtTime(0.001, t + dur); // だんだん小さく
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start(t);
+  osc.stop(t + dur);
+}
+// 場面ごとの音
+const SOUNDS = {
+  tap:     () => tone(600 + Math.random() * 200, 0, 0.06, "triangle", 0.08),
+  build:   () => { tone(523, 0, 0.08); tone(784, 0.07, 0.12); },
+  upgrade: () => { tone(523, 0, 0.08); tone(659, 0.07, 0.08); tone(784, 0.14, 0.15); },
+  coin:    () => { tone(988, 0, 0.06, "square", 0.05); tone(1319, 0.06, 0.2, "square", 0.05); },
+  fanfare: () => { [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.1, i === 3 ? 0.4 : 0.12, "triangle")); },
+};
+function sfx(name) {
+  if (!settings.sound) return;
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    SOUNDS[name]();
+  } catch (err) {
+    debugLog("効果音を鳴らせませんでした", err);
+  }
 }
 
 // (x, y) の位置に文字を浮かび上がらせる
@@ -853,6 +897,7 @@ function flash() {
 
 // 大きな文字を画面中央に出す（村の格アップ用）
 function showBanner(text) {
+  sfx("fanfare");
   if (!settings.fx) return;
   const el = document.createElement("div");
   el.className = "banner";
@@ -866,9 +911,14 @@ function showBanner(text) {
 function renderSettings() {
   document.getElementById("fxBtn").textContent = "エフェクト：" + (settings.fx ? "ON" : "OFF");
   document.getElementById("vibeBtn").textContent = "振動：" + (settings.vibe ? "ON" : "OFF");
+  document.getElementById("soundBtn").textContent = "効果音：" + (settings.sound ? "ON" : "OFF");
   const names = { jp: "日本式（万・億）", en: "英語式（K・M・B）", sci: "指数（1.23e9）" };
   document.getElementById("numBtn").textContent = "数字の表記：" + names[settings.numFormat || "jp"];
 }
+document.getElementById("soundBtn").addEventListener("click", () => {
+  settings.sound = !settings.sound; saveSettings(); renderSettings();
+  sfx("upgrade"); // ONにしたとき、試しに1回鳴らす
+});
 document.getElementById("numBtn").addEventListener("click", () => {
   const order = ["jp", "en", "sci"];
   settings.numFormat = order[(order.indexOf(settings.numFormat || "jp") + 1) % order.length];
@@ -977,7 +1027,7 @@ document.getElementById("event").addEventListener("click", e => {
   const msg = currentEvent.ev.run();
   for (const k in state.res) earn(k, state.res[k] - before[k]);
   state.stats.events++;
-  addLog("🎁 " + msg);
+  addLog("🎁 " + msg); sfx("coin");
   floatText(e.clientX, e.clientY, "ボーナス！");
   confetti(e.clientX, e.clientY, 40, 160);
   flash(); vibrate([30, 40, 30, 40, 60]);
@@ -1024,6 +1074,7 @@ const ACHIEVEMENTS = [
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
   { key: "monument",  name: "語り継がれる国", desc: "記念碑を完成させる",       check: () => state.monument >= 5 },
+  { key: "daily7",    name: "毎日のごあいさつ", desc: "おくりものを7日続けて受け取る", check: () => state.daily.streak >= 7 },
   { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
 ];
 
@@ -1093,7 +1144,7 @@ function journey(landKey) {
   const gain = pendingLegacy();
   // 残すものを取っておく
   const keep = {
-    stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures,
+    stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -1634,7 +1685,7 @@ function doResearch(key) {
   if (hasResearch(key) || (r.need && !hasResearch(r.need)) || state.res.knowledge < r.cost) return;
   state.res.knowledge -= r.cost;
   state.research[key] = true;
-  addLog("🔬 研究「" + r.name + "」が完成した！ " + r.desc);
+  addLog("🔬 研究「" + r.name + "」が完成した！ " + r.desc); sfx("upgrade");
   flash(); vibrate([20, 30, 20]);
 }
 
@@ -1767,6 +1818,48 @@ function renderStats() {
   rows.push(["全体の生産倍率", "×" + fmt(globalMult())]);
   htmlOf("statsList").value = rows.map(([a, b]) => `<div class="stat-row"><span>${a}</span><b>${b}</b></div>`).join("");
 }
+
+
+// =====================================================================
+//  毎日のおくりもの
+//  1日に1回（スマホの日付で）受け取れます。続けて受け取るほど中身が増え、
+//  7日ごとに特別なおくりもの（祭り30分）がつきます。
+// =====================================================================
+function dateKey(t) { return new Date(t).toLocaleDateString("sv"); } // "2026-12-20" の形
+function dailyReady() { return state.daily.last !== dateKey(Date.now()); }
+// 受け取ると連続何日目になるか
+function nextStreak() {
+  const yesterday = dateKey(Date.now() - 86400000);
+  return state.daily.last === yesterday ? state.daily.streak + 1 : 1;
+}
+function claimDaily() {
+  if (!dailyReady()) return;
+  const streak = nextStreak();
+  const minutes = 30 * Math.min(streak, 7); // 1日目30分ぶん 〜 7日目以降3時間半ぶん
+  const loot = lootFor(minutes / 60);
+  for (const k in loot) { state.res[k] += loot[k]; earn(k, loot[k]); }
+  let msg = "🎁 " + streak + "日目のおくりもの：" + Object.keys(loot).map(k =>
+    RESOURCES.find(r => r.key === k).name + " +" + fmt(loot[k])).join("、");
+  if (streak % 7 === 0) {
+    const base = boostActive() ? state.boost.until : Date.now();
+    state.boost = { until: base + 30 * 60000, mult: 2 };
+    msg += "　さらに7日連続のお祝いで🎆祭り30分！";
+  }
+  state.daily = { last: dateKey(Date.now()), streak };
+  addLog(msg);
+  showBanner("🎁 " + streak + "日目のおくりもの");
+  vibrate([30, 40, 60]);
+}
+function renderDaily() {
+  htmlOf("daily").value = dailyReady()
+    ? `<button id="dailyBtn" class="journey">🎁 今日のおくりものを受け取る（連続${nextStreak()}日目）</button>`
+    : "";
+}
+document.getElementById("daily").addEventListener("click", e => {
+  if (!e.target.closest("#dailyBtn")) return;
+  claimDaily();
+  checkNewThings(); render(); save();
+});
 
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
@@ -2014,6 +2107,7 @@ function render() {
   renderStats();
   renderResearch();
   renderDots();
+  renderDaily();
   renderExpedition();
   renderAchievements();
   renderLegacy();
@@ -2029,14 +2123,14 @@ document.getElementById("tapWood").addEventListener("click", e => {
   state.res.wood += tapAmount();
   earn("wood", tapAmount()); state.stats.taps++;
   floatText(e.clientX, e.clientY, "+" + fmt(tapAmount()) + " 🪵"); // 押した場所に数字
-  pop(e.currentTarget); vibrate(8);
+  pop(e.currentTarget); vibrate(8); sfx("tap");
   checkNewThings(); render();
 });
 document.getElementById("tapStone").addEventListener("click", e => {
   state.res.stone += tapAmount();
   earn("stone", tapAmount()); state.stats.taps++;
   floatText(e.clientX, e.clientY, "+" + fmt(tapAmount()) + " 🪨"); // 押した場所に数字
-  pop(e.currentTarget); vibrate(8);
+  pop(e.currentTarget); vibrate(8); sfx("tap");
   checkNewThings(); render();
 });
 
@@ -2056,7 +2150,7 @@ document.getElementById("buildings").addEventListener("click", e => {
   const r = btn.getBoundingClientRect();
   confetti(r.left + r.width / 2, r.top + r.height / 2, Math.min(18 + count * 2, 60), 90 + Math.min(count, 30) * 3);
   floatText(r.left + r.width / 2, r.top, b.name + " +" + count);
-  vibrate(count > 1 ? [20, 30, 20] : 20);
+  vibrate(count > 1 ? [20, 30, 20] : 20); sfx("build");
   if (wasZero) addLog("🔨 はじめての「" + b.name + "」が建った。");
   debugLog("建設:", b.key, state.built[b.key]);
   checkNewThings(); render(); save();
@@ -2081,7 +2175,7 @@ document.getElementById("upgrades").addEventListener("click", e => {
   state.upgrades[u.key] = true;
   const r = btn.getBoundingClientRect();
   confetti(r.left + r.width / 2, r.top + r.height / 2, 30, 140);
-  flash(); vibrate([20, 40, 20]);
+  flash(); vibrate([20, 40, 20]); sfx("upgrade");
   addLog("🔧 「" + u.name + "」を手に入れた。" + u.desc);
   checkNewThings(); render(); save();
 });
@@ -2141,6 +2235,7 @@ function load() {
     s.land = saved.land || "plains";
     s.villageName = saved.villageName || "";
     s.monument = saved.monument || 0;
+    if (saved.daily) s.daily = saved.daily;
     s.nextRequestAt = saved.nextRequestAt || 0;
     state = s;
     return true;
