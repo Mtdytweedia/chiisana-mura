@@ -265,6 +265,7 @@
       <button data-mode="10">×10</button>
       <button data-mode="max">最大</button>
     </div>
+    <div id="autoBuy"></div>
     <div id="buildings"></div>
     <div id="buildingPreview"></div>
 
@@ -393,7 +394,7 @@
       <h3>📅 今週のお題・📔日記・📰村だより</h3>
       <p>記録タブに毎週月曜に変わるお題が3つ。全部達成で🎖週の勲章（生産+1%、ずっと残る）。日記は1日1ページ自動で書かれます。5分以上の留守から戻ると、おかえり画面に「村だより」が出ます。</p>
       <h3>🗿 記念碑と🧭旅立ち</h3>
-      <p>お城を建てると記念碑の工事と「旅立ち」ができます。旅立つと村は最初からになりますが、伝承ポイント（1点で生産+10%）がもらえ、次の村はずっと速く育ちます。土地を選ぶと得意な資源が変わります。実績・宝物・伝承は旅立っても残ります。</p>
+      <p>お城を建てると記念碑の工事と「旅立ち」ができます。旅立つと村は最初からになりますが、伝承ポイント（1点で生産+10%）がもらえ、次の村はずっと速く育ちます。土地を選ぶと得意な資源が変わります。実績・宝物・伝承は旅立っても残ります。1回旅立つと「🤖 村長におまかせ」（おすすめを自動で建てる。資源は半分残す）が使えます。</p>
       <h3>困ったとき</h3>
       <p>表示がおかしいときは、ページを下に引っぱって再読み込み。データが心配なときは「セーブのバックアップ」で書き出しておくと安心です。</p>
       <button class="small-btn" id="introBtn">はじめの案内をもう一度見る</button>
@@ -449,7 +450,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "4.9"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "5.0"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -600,6 +601,7 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              autoBuy: false,     // 村長におまかせ（ON/OFF）
               diary: null,        // 村の日記（転生しても残る）
               caravan: null,      // 今来ているキャラバン（転生でリセット）
               curios: {},         // 集めた珍品（転生しても残る）
@@ -1515,7 +1517,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly, curios: state.curios, diary: state.diary,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -1818,6 +1820,58 @@ document.getElementById("tabbar").addEventListener("click", e => {
 });
 // タブの赤い点（見てほしいものがあるとき）
 // =====================================================================
+//  村長におまかせ（自動建設）
+//  1回目の旅立ちのあとに使えるようになります。ONにすると、村長が⭐おすすめを
+//  自動で建ててくれます。ただし「どの資源も半分は残す」ので、貯金はなくなりません。
+//  ・開いている間：10秒ごとに1つ
+//  ・留守の間：2時間ごとに最大5つ（計算が重くならないように回数をしぼっています）
+// =====================================================================
+const AUTO_KEEP = 0.5;        // 手元に残す割合（0.5 = 半分は残す）
+const AUTO_INTERVAL_SEC = 10; // 開いている間、何秒ごとに建てるか
+let autoTimer = 0;
+function autoUnlocked() { return state.legacy.journeys >= 1; }
+// おすすめを1つ、半分ルールの範囲で買えたら true
+function autoBuyOnce() {
+  const rec = findRecommendation(ratesPerSec());
+  if (!rec) return false;
+  const b = BUILDINGS.find(x => x.key === rec), u = UPGRADES.find(x => x.key === rec);
+  const cost = b ? buildingCost(b) : u.cost;
+  for (const k in cost) if (cost[k] > state.res[k] * (1 - AUTO_KEEP)) return false; // 半分を超えるなら待つ
+  pay(cost);
+  if (b) {
+    const stars = starCount(b.key);
+    state.built[b.key]++;
+    state.stats.builds = (state.stats.builds || 0) + 1;
+    if (hasProduce(b) && starCount(b.key) > stars) addLog("🌟「" + b.name + "」が " + state.built[b.key] + " に！ 村の名物になった（★" + starCount(b.key) + "）");
+  } else {
+    state.upgrades[u.key] = true;
+    addLog("🔧 村長が「" + u.name + "」を手に入れた。" + u.desc);
+  }
+  state.stats.autoBuilds = (state.stats.autoBuilds || 0) + 1;
+  recCache.time = 0; // おすすめを計算し直す
+  return true;
+}
+// 開いている間に呼ばれる（sec = 進んだ秒数）
+function autoBuyTick(sec) {
+  if (!state.autoBuy || !autoUnlocked()) return;
+  autoTimer += sec;
+  if (autoTimer < AUTO_INTERVAL_SEC) return;
+  autoTimer = 0;
+  if (autoBuyOnce()) checkNewThings();
+}
+function renderAutoBuy() {
+  if (!autoUnlocked()) { htmlOf("autoBuy").value = '<div class="item-desc">🔒 1回旅立つと「🤖 村長におまかせ（自動建設）」が使えます</div>'; return; }
+  htmlOf("autoBuy").value = `<button class="small-btn" id="autoBuyBtn">🤖 村長におまかせ：${state.autoBuy ? "ON" : "OFF"}</button>
+    <div class="item-desc">ONにすると、村長が⭐おすすめを自動で建てます（どの資源も半分は残します・留守の間も2時間ごとに少し）。これまでに村長が建てた数：${state.stats.autoBuilds || 0}</div>`;
+}
+document.getElementById("autoBuy").addEventListener("click", e => {
+  if (!e.target.closest("#autoBuyBtn")) return;
+  state.autoBuy = !state.autoBuy;
+  addLog(state.autoBuy ? "🤖 村長に建設をまかせた。" : "🤖 建設は自分でやることにした。");
+  render(); save();
+});
+
+// =====================================================================
 //  村の日記
 //  1日1ページ。その日に建てた数・タップ・依頼・遠征と、大きな出来事を書き残す。
 //  日付が変わると前の日のページが完成して、記録タブで読み返せる（最大30ページ、旅立っても残る）。
@@ -2021,6 +2075,8 @@ function makeNews(news, startTime) {
     const d = (state.goods[g.key] || 0) - (news.goodsBefore[g.key] || 0);
     if (d >= 1) items.push({ score: 20, text: g.name + "が " + fmt(d) + " できあがった" });
   });
+  // 村長の自動建設
+  if (news.autoBuilt) items.push({ score: 50, text: "🤖 村長が留守中に建物を " + news.autoBuilt + " 建てておいた" });
   // 依頼掲示板
   const req = (state.requests || []).length;
   if (req > 0) items.push({ score: 35, text: "📜 掲示板に依頼が " + req + " 件はり出されている" });
@@ -3261,6 +3317,7 @@ function render() {
   renderLegacy();
   renderWeekly();
   renderCaravan();
+  renderAutoBuy();
   renderDiary();
 
   // ログ
@@ -3402,6 +3459,7 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    s.autoBuy = !!saved.autoBuy;
     s.diary = saved.diary || null;
     s.caravan = saved.caravan || null;
     Object.assign(s.curios, saved.curios);
@@ -3437,6 +3495,10 @@ function applyOffline() {
     if (!news.weathers.includes(we)) news.weathers.push(we);
     if (ho && !news.holidays.includes(ho)) news.holidays.push(ho);
     advance(Math.min(CHUNK, sec - done));
+    // 村長におまかせ：2時間（= 12区切り）ごとに最大5つ
+    if (state.autoBuy && autoUnlocked() && done % 7200 === 7200 - CHUNK) {
+      for (let i = 0; i < 5 && autoBuyOnce(); i++) news.autoBuilt = (news.autoBuilt || 0) + 1;
+    }
   }
   simTime = null;
   const gained = RESOURCES
@@ -3474,7 +3536,7 @@ setInterval(() => {
   lastTick = now;
   // スマホがスリープしていた等で大きく時間が空いたときは、留守扱いで処理
   if (sec > 10) { state.lastTime = now - sec * 1000; applyOffline(); }
-  else { advance(sec * SPEED); state.stats.playSec = (state.stats.playSec || 0) + sec; }
+  else { advance(sec * SPEED); state.stats.playSec = (state.stats.playSec || 0) + sec; autoBuyTick(sec); }
   updateEvents();
   checkAchievements();
   updateChatter();
