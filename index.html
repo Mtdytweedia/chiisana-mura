@@ -483,7 +483,7 @@
         <h3>🎒 遠征と宝物</h3>
         <p>村人を30分〜8時間の遠征に送ると、戦利品と、ときどき宝物（1つで生産+3%、ずっと残る）を持ち帰ります。寝る前に送り出すと朝に帰ってきます。</p>
         <h3>📮 依頼・🌸季節の依頼・📖村人の物語</h3>
-        <p>依頼は20分に1件、最大3件たまります。季節（6時間）ごとに1つ、特別な季節の依頼も出ます。家3軒で村人からの相談（物語）がはじまり、段階ごとに資源を届けて最後までいくと、1時間 生産×2 と見取り図に記念の絵が加わります（全5話）。</p>
+        <p>依頼は20分に1件、最大3件たまります。季節（6時間）ごとに1つ、特別な季節の依頼も出ます。家3軒で村人からの相談（物語）がはじまり、段階ごとに資源を届けて最後までいくと、1時間 生産×2 と見取り図に記念の絵が加わります（全5話）。1回旅立ったあとは、行き先の土地だけの物語（6つの土地に1話ずつ）が先に始まります。</p>
         <h3>🎣 釣り池・🐾 牧場・🎵 音楽会</h3>
         <p>家10で釣り池（20分ごとに魚がかかり12匹までたまる・魚図鑑つき）。畑20で牧場（にわとり→パン、ひつじ→布、うし→畑の生産アップ）。家5で音楽会（光った順に楽器をタップする記憶ゲーム、4時間に1回）。</p>
         <h3>💬 おしゃべり・🧙 ふしぎな旅人</h3>
@@ -567,7 +567,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "7.2"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "7.3"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -1959,7 +1959,8 @@ const ACHIEVEMENTS = [
   { key: "fest1",     name: "お祭り村",       desc: "大祭をひらく",              check: () => (state.stats.fests || 0) >= 1 },
   { key: "renovate1", name: "村の大工事",     desc: "建物を改築する",            check: () => Object.keys(state.renovated).length >= 1 },
   { key: "quest1",    name: "村の語り部",     desc: "物語を1つ完結させる",       check: () => Object.keys(state.questsDone).length >= 1 },
-  { key: "questall",  name: "物語の村",       desc: "物語をすべて完結させる",     check: () => QUESTS.every(q => state.questsDone[q.key]) },
+  { key: "questall",  name: "物語の村",       desc: "物語をすべて完結させる",     check: () => QUESTS.filter(q => !q.land).every(q => state.questsDone[q.key]) },
+  { key: "landq3",    name: "旅する語り部",   desc: "土地の物語を3つ完結させる",  check: () => QUESTS.filter(q => q.land && state.questsDone[q.key]).length >= 3 },
   { key: "decor12",   name: "四季の村",       desc: "季節の飾りを12種類すべて集める", check: () => decorCount() >= DECORS.length },
   { key: "riddle10",  name: "なぞとき名人",   desc: "旅人のなぞかけに10問正解する", check: () => (state.stats.riddlesRight || 0) >= 10 },
   { key: "bday1",     name: "おめでとう！",   desc: "仲間の誕生日をお祝いする",   check: () => Object.keys(state.birthdays).length >= 1 },
@@ -3091,13 +3092,46 @@ const QUESTS = [
       { text: "腕のいい大工を町から呼ぼう。", need: ["gold", 120] },
       { text: "完成のお祝いに、川向こうの人たちとごちそうを。", need: ["food", 120] },
     ] },
+  // --- ここから土地ごとの物語（land の土地で村を始めたときだけ進む。旅立ちを1回したあとから） ---
+  { key: "l_plains", land: "plains", title: "🎐 草原の風の祭り", who: "羊飼いの少年", map: "🪁", steps: [
+      { text: "「草原の風に、たこを揚げる祭りがあったんだって」 たこの骨組みに木を。", need: ["wood", 30] },
+      { text: "たこ糸を買うお金を集めよう。", need: ["gold", 30] },
+      { text: "祭りのあとは、みんなでお弁当！", need: ["food", 45] },
+    ] },
+  { key: "l_forest", land: "forest", title: "🦉 森のふくろう博士", who: "森のふくろう", map: "🦉", steps: [
+      { text: "「ホウ、わしの巣が嵐でこわれてしまった」 新しい巣箱をつくろう。", need: ["wood", 40] },
+      { text: "博士は物知り。いっしょに森の本をつくろう。", need: ["knowledge", 40] },
+      { text: "森の動物たちを招いて、お披露目会を。", need: ["food", 60] },
+    ] },
+  { key: "l_mountain", land: "mountain", title: "💎 山の奥の光る石", who: "年老いた鉱夫", map: "💎", steps: [
+      { text: "「山の奥で、夜に光る石を見たんじゃ」 坑道を広げる石材を。", need: ["stone", 40] },
+      { text: "ランプの油と道具の代金を。", need: ["gold", 40] },
+      { text: "光る石の正体を調べよう。", need: ["knowledge", 60] },
+    ] },
+  { key: "l_coast", land: "coast", title: "🐋 くじらの歌", who: "灯台守", map: "🐋", steps: [
+      { text: "「夜になると、沖からくじらの歌が聞こえるんだ」 小舟を出そう。", need: ["wood", 40] },
+      { text: "長い航海の食料を積みこもう。", need: ["food", 60] },
+      { text: "歌を楽譜に書き残そう。", need: ["knowledge", 60] },
+    ] },
+  { key: "l_hill", land: "hill", title: "📜 丘の古文書", who: "学びの丘の司書", map: "📜", steps: [
+      { text: "「古い地下室から、読めない古文書が出てきました」 地下室を補強する石を。", need: ["stone", 40] },
+      { text: "古い言葉を読みとくには、知識がたくさんいる。", need: ["knowledge", 60] },
+      { text: "読みといた物語を、本にして村に配ろう。", need: ["gold", 60] },
+    ] },
+  { key: "l_valley", land: "valley", title: "🌈 虹のたもと", who: "谷の旅芸人", map: "🦄", steps: [
+      { text: "「虹のたもとには宝がある、って言うだろ？」 虹を追う旅じたくを。", need: ["food", 40] },
+      { text: "谷を渡る橋をかけよう。", need: ["wood", 60] },
+      { text: "たどり着いた先は…村の子どもたちの笑顔。お祝いをしよう！", need: ["gold", 60] },
+    ] },
 ];
 const QUEST_BOOST_MIN = 60;
 function questUnlocked() { return state.built.house >= 3; }
 // 次に始める物語を用意する（全部終わっていたら null）
 function checkQuest() {
   if (!questUnlocked() || (state.quest && state.quest.key)) return;
-  const next = QUESTS.find(q => !state.questsDone[q.key]);
+  // 旅立ちを1回したあとは、今の土地の物語を先に。それ以外は、ふつうの物語を順番に
+  const landQ = state.legacy.journeys >= 1 ? QUESTS.find(q => q.land === state.land && !state.questsDone[q.key]) : null;
+  const next = landQ || QUESTS.find(q => !q.land && !state.questsDone[q.key]);
   if (!next) { state.quest = null; return; }
   startQuestStep(next, 0);
   if (gameStarted) addLog("📖 " + next.who + "から相談があった。物語「" + next.title + "」がはじまる。（村人タブ）");
@@ -3131,7 +3165,7 @@ function questReady() { return !!state.quest && state.res[state.quest.res] >= st
 function renderQuest() {
   checkQuest();
   const st = state.quest;
-  const done = QUESTS.filter(q => state.questsDone[q.key]).length;
+  const done = QUESTS.filter(q => state.questsDone[q.key]).length; // 土地の物語もふくめた数
   if (!st) {
     htmlOf("quest").value = !questUnlocked() ? '<div class="item-desc">🔒 家を3軒建てると、村人から相談がくるようになります</div>'
       : `<div class="item-desc">📖 今は相談ごとはありません（物語 ${done}/${QUESTS.length} 完結）</div>`;
