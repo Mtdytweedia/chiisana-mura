@@ -220,6 +220,9 @@
     <div id="buildings"></div>
     <div id="buildingPreview"></div>
 
+    <h2>特産品</h2>
+    <div id="goods" class="legacy"></div>
+
     <h2>改良（1回だけ買える）</h2>
     <div id="upgrades"></div>
     <div id="upgradePreview"></div>
@@ -351,7 +354,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "2.9"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "3.0"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -392,6 +395,15 @@ const BUILDINGS = [
     cost: { stone: 1000, gold: 100 }, growth: 1.25, produce: { stone: 4, gold: 0.5 }, unlock: { gold: 30 } },
   { key: "sawmill", name: "製材所", desc: "木を大量に生産",
     cost: { wood: 3000, gold: 300 }, growth: 1.25, produce: { wood: 15 }, unlock: { gold: 150 } },
+  { key: "bakery", name: "パン工房", desc: "食料 2/秒 を使って 🍞パン を焼く",
+    cost: { wood: 2000, stone: 1000 }, growth: 1.25, produce: {}, unlock: { farm: 10 },
+    workshop: { input: { food: 2 }, output: "bread", rate: 0.2 } },
+  { key: "smithy", name: "鍛冶場", desc: "石 4/秒・木 3/秒 を使って 🔨道具 を作る",
+    cost: { wood: 5000, stone: 5000, gold: 200 }, growth: 1.25, produce: {}, unlock: { mine: 1 },
+    workshop: { input: { stone: 4, wood: 3 }, output: "tools", rate: 0.1 } },
+  { key: "weaver", name: "機織り小屋", desc: "食料 3/秒・金貨 0.5/秒 を使って 🧵布 を織る",
+    cost: { wood: 8000, gold: 800 }, growth: 1.25, produce: {}, unlock: { market: 5 },
+    workshop: { input: { food: 3, gold: 0.5 }, output: "cloth", rate: 0.1 } },
   { key: "library", name: "図書館", desc: "知識を集める。知識で「研究」ができる",
     cost: { wood: 5000, stone: 3000, gold: 500 }, growth: 1.3, produce: { knowledge: 0.1 }, unlock: { house: 10 } },
   { key: "port", name: "港", desc: "遠くの国と交易して金貨を稼ぐ",
@@ -466,7 +478,8 @@ function newState() {
               land: "plains",       // 今の村がある土地の種類
               villageName: "",
               monument: 0,
-              daily: { last: "", streak: 0 } }; // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              daily: { last: "", streak: 0 },
+              goods: { bread: 0, tools: 0, cloth: 0 } }; // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -593,6 +606,7 @@ function tapAmount() {
     if (state.upgrades[u.key] && u.effect.type === "tap") m *= u.effect.mult;
   });
   if (hasPerk(2)) m *= 3; // 旅の記憶「器用な手」
+  m *= breadMult();       // 特産品「パン」
   return m * globalMult();
 }
 
@@ -714,6 +728,55 @@ function checkWeather() {
   lastWeatherKey = w.key;
 }
 
+
+// =====================================================================
+//  工房と特産品
+//  工房（パン工房・鍛冶場・機織り小屋）は、資源を使って特産品を作ります。
+//  特産品はためておくだけで効果があり、たくさんあるほど効果が大きくなります。
+//  （ただし増え方はゆるやか：2倍ためると効果が一段上がる「log2」の計算）
+// =====================================================================
+const GOODS = [
+  { key: "bread", name: "🍞 パン", text: n => "タップ量と村人の仕事の効果 ×" + breadMult().toFixed(2) },
+  { key: "tools", name: "🔨 道具", text: n => "建物の値段 ×" + toolsDiscount().toFixed(3) },
+  { key: "cloth", name: "🧵 布",   text: n => "遠征・おくりもの・依頼のお礼 ×" + clothMult().toFixed(2) },
+];
+const goodsLevel = key => Math.log2(1 + (state.goods ? state.goods[key] : 0));
+function breadMult()    { return 1 + 0.1 * goodsLevel("bread"); }
+function toolsDiscount(){ return 1 / (1 + 0.03 * goodsLevel("tools")); }
+function clothMult()    { return 1 + 0.1 * goodsLevel("cloth"); }
+
+// 工房を sec 秒ぶん動かす（材料が足りないときは、ある分だけ作る）
+function runWorkshops(sec) {
+  BUILDINGS.filter(b => b.workshop && state.built[b.key] > 0).forEach(b => {
+    const n = state.built[b.key], w = b.workshop;
+    let ratio = 1;
+    for (const k in w.input) ratio = Math.min(ratio, state.res[k] / (w.input[k] * n * sec));
+    ratio = Math.max(0, Math.min(1, ratio));
+    if (ratio <= 0) return;
+    for (const k in w.input) state.res[k] -= w.input[k] * n * sec * ratio;
+    state.goods[w.output] += w.rate * n * sec * ratio;
+  });
+}
+// 工房が使う材料の合計（1秒あたり）。資源の「+◯/秒」の表示に反映する
+function workshopUse() {
+  const use = {};
+  BUILDINGS.filter(b => b.workshop && state.built[b.key] > 0).forEach(b => {
+    for (const k in b.workshop.input) use[k] = (use[k] || 0) + b.workshop.input[k] * state.built[b.key];
+  });
+  return use;
+}
+
+function renderGoods() {
+  const any = BUILDINGS.some(b => b.workshop && state.seen[b.key]);
+  if (!any) { htmlOf("goods").value = '<div class="item-desc">🔒 畑を10建てると、最初の工房「パン工房」が登場します</div>'; return; }
+  htmlOf("goods").value = GOODS.map(g => {
+    const maker = BUILDINGS.find(b => b.workshop && b.workshop.output === g.key);
+    const per = maker.workshop.rate * state.built[maker.key];
+    return `<div class="stat-row"><span>${g.name} ${fmt(state.goods[g.key])}${per ? `（+${fmt(per)}/秒）` : ""}</span>
+      <b class="item-effect">${g.text()}</b></div>`;
+  }).join("") + '<div class="ach">特産品は、ためるほど効果が上がります（2倍ためるごとに一段上がる）。工房は材料が足りないと止まります</div>';
+}
+
 // 1秒あたりの資源の増え方をまとめて計算
 function ratesPerSec() {
   const rates = {};
@@ -764,6 +827,7 @@ function advance(sec) {
     state.res[k] = Math.max(0, state.res[k] + r * sec);
     earn(k, state.res[k] - before);
   }
+  runWorkshops(sec);
 }
 
 // 稼いだ量を統計に記録する（増えたときだけ）
@@ -1075,6 +1139,8 @@ const ACHIEVEMENTS = [
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
   { key: "monument",  name: "語り継がれる国", desc: "記念碑を完成させる",       check: () => state.monument >= 5 },
   { key: "daily7",    name: "毎日のごあいさつ", desc: "おくりものを7日続けて受け取る", check: () => state.daily.streak >= 7 },
+  { key: "bread1k",   name: "パンの香る村",   desc: "パンを1,000ためる",         check: () => state.goods.bread >= 1000 },
+  { key: "allgoods",  name: "特産品の村",     desc: "パン・道具・布をそれぞれ100ためる", check: () => GOODS.every(g => state.goods[g.key] >= 100) },
   { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
 ];
 
@@ -1129,7 +1195,7 @@ const PERKS = [
   { need: 5, name: "職人の血筋",   desc: "建物の値段 -10%" },
 ];
 function hasPerk(n) { return state.legacy.journeys >= n; }
-function costDiscount() { return (hasPerk(5) ? 0.9 : 1) * (hasResearch("survey") ? 0.95 : 1); }
+function costDiscount() { return (hasPerk(5) ? 0.9 : 1) * (hasResearch("survey") ? 0.95 : 1) * toolsDiscount(); }
 
 // 今旅立つと、もらえる伝承ポイント
 // 稼いだ量（価値の合計）の3乗根。たくさん稼ぐほど増えるが、増え方はだんだんゆるやかになる
@@ -1256,7 +1322,7 @@ function villagersAway() { return state.expedition ? state.expedition.people : 0
 function villagersFree() { return villagerTotal() - villagersAssigned() - villagersAway(); }
 function jobMult(key) {
   const j = JOBS.find(x => x.key === key);
-  return j ? 1 + j.rate * (state.jobs[key] || 0) : 1;
+  return j ? 1 + j.rate * (state.jobs[key] || 0) * breadMult() : 1; // パンで効果アップ
 }
 
 function renderJobs() {
@@ -1349,6 +1415,7 @@ function lootFor(hours) {
     if (v > 0) loot[r.key] = v;
   });
   if (!loot.wood) loot.wood = tapAmount() * 50;
+  for (const k in loot) loot[k] *= clothMult(); // 特産品「布」で増える
   return loot;
 }
 
@@ -1578,7 +1645,10 @@ function deliverRequest(i) {
   const r = state.requests[i];
   if (!r || state.res[r.key] < r.amount) return;
   state.res[r.key] -= r.amount;
-  if (r.reward.type === "res") { state.res[r.reward.key] += r.reward.amount; earn(r.reward.key, r.reward.amount); }
+  if (r.reward.type === "res") {
+    const amt = r.reward.amount * clothMult(); // 特産品「布」で増える
+    state.res[r.reward.key] += amt; earn(r.reward.key, amt);
+  }
   else {
     const base = boostActive() ? state.boost.until : Date.now();
     state.boost = { until: base + r.reward.minutes * 60000, mult: 2 };
@@ -1938,6 +2008,10 @@ function secondsToAfford(cost, rates) {
 // 建物1つあたりの効果を文にする（例：「1つで 🪵 木 +0.5/秒（合計 +2.5/秒）」）
 function effectText(b) {
   const n = state.built[b.key];
+  if (b.workshop) {
+    const g = GOODS.find(x => x.key === b.workshop.output);
+    return "1つで " + g.name + " +" + b.workshop.rate + "/秒" + (n > 0 ? "（合計 +" + fmt(b.workshop.rate * n) + "）" : "");
+  }
   if (b.key === "house") {
     return "1軒で 全生産 +10%（今 ×" + globalMult().toFixed(2) + "）";
   }
@@ -2044,6 +2118,8 @@ function render() {
   renderEvent();
 
   // 資源（まだ一度も手に入れていない金貨などは隠す）
+  const use = workshopUse();
+  for (const k in use) rates[k] -= use[k];
   htmlOf("resources").value = RESOURCES
     .filter(r => r.key === "wood" || r.key === "stone" || state.res[r.key] > 0 || rates[r.key] !== 0)
     .map(r => `
@@ -2103,6 +2179,7 @@ function render() {
   renderName();
   renderRequests();
   renderTrade();
+  renderGoods();
   renderMonument();
   renderStats();
   renderResearch();
@@ -2236,6 +2313,7 @@ function load() {
     s.villageName = saved.villageName || "";
     s.monument = saved.monument || 0;
     if (saved.daily) s.daily = saved.daily;
+    Object.assign(s.goods, saved.goods);
     s.nextRequestAt = saved.nextRequestAt || 0;
     state = s;
     return true;
