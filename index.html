@@ -48,7 +48,8 @@
   button:active { transform: scale(0.98); }
   button:disabled { opacity: 0.45; }   /* 買えないときは薄く表示 */
   .tap-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-  .tap-row button { background: #6b8e4e; color: #fff; text-align: center; font-weight: bold; }
+  .tap-row button { background: #6b8e4e; color: #fff; text-align: center; font-weight: bold; line-height: 1.3; }
+  .tap-row button small { font-weight: normal; opacity: 0.9; }
   .item-title { font-weight: bold; }
   .stars { color: #e2a500; letter-spacing: -1px; }
   .request.season-req { border: 2px dashed #d9a54e; border-radius: 8px; background: #fff8e6; padding: 6px 8px; margin-bottom: 6px; }
@@ -206,6 +207,11 @@
   }
 
   /* 画面全体がふわっと光る（改良を買ったとき・格が上がったとき） */
+  /* ひとっとびボタン */
+  .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
+  .jump button { flex: 1 0 auto; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
+  /* 説明をかくす（設定「カードを小さく」） */
+  body.compact #buildings .item-desc, body.compact #upgrades .item-desc { display: none; }
   .flash { position: absolute; inset: 0; background: #fff3c4; animation: flash 0.5s ease-out forwards; }
   @keyframes flash { 0% { opacity: 0.8; } 100% { opacity: 0; } }
 
@@ -240,7 +246,16 @@
       <button id="tapStone">⛏ 石を掘る</button>
     </div>
 
-    <h2>建物</h2>
+    <!-- 下の欄へひとっとび（建物タブは長いので） -->
+    <div class="jump" id="jumpNav">
+      <button data-jump="h-build">🏠 建物</button>
+      <button data-jump="h-upgrade">⬆ 改良</button>
+      <button data-jump="h-research">🔬 研究</button>
+      <button data-jump="h-monument">🗿 記念碑</button>
+      <button data-jump="h-trade">⚖ 交易</button>
+    </div>
+
+    <h2 id="h-build">建物</h2>
     <!-- まとめ買いの切り替え -->
     <div class="buy-mode" id="buyMode">
       <button data-mode="1" class="active">×1</button>
@@ -259,17 +274,17 @@
     <h2>特産品</h2>
     <div id="goods" class="legacy"></div>
 
-    <h2>改良（1回だけ買える）</h2>
+    <h2 id="h-upgrade">改良（1回だけ買える）</h2>
     <div id="upgrades"></div>
     <div id="upgradePreview"></div>
 
-    <h2>研究</h2>
+    <h2 id="h-research">研究</h2>
     <div id="research" class="legacy"></div>
 
-    <h2>記念碑</h2>
+    <h2 id="h-monument">記念碑</h2>
     <div id="monument" class="legacy"></div>
 
-    <h2>交易所</h2>
+    <h2 id="h-trade">交易所</h2>
     <div id="trade" class="legacy"></div>
   </section>
 
@@ -333,6 +348,7 @@
     <button class="small-btn" id="vibeBtn"></button>
     <button class="small-btn" id="numBtn"></button>
     <button class="small-btn" id="soundBtn"></button>
+    <button class="small-btn" id="compactBtn"></button>
     <div class="item-desc">村の名前（画面の一番上に表示されます）</div>
     <div class="job-tools">
       <input id="nameInput" maxlength="12" placeholder="ちいさな村">
@@ -413,7 +429,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "4.6"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "4.7"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -1205,6 +1221,8 @@ function renderSettings() {
   document.getElementById("fxBtn").textContent = "エフェクト：" + (settings.fx ? "ON" : "OFF");
   document.getElementById("vibeBtn").textContent = "振動：" + (settings.vibe ? "ON" : "OFF");
   document.getElementById("soundBtn").textContent = "効果音：" + (settings.sound ? "ON" : "OFF");
+  document.getElementById("compactBtn").textContent = "建物カードの説明：" + (settings.compact ? "かくす（小さく）" : "表示する");
+  document.body.classList.toggle("compact", !!settings.compact);
   const names = { jp: "日本式（万・億）", en: "英語式（K・M・B）", sci: "指数（1.23e9）" };
   document.getElementById("numBtn").textContent = "数字の表記：" + names[settings.numFormat || "jp"];
 }
@@ -1216,6 +1234,17 @@ document.getElementById("numBtn").addEventListener("click", () => {
   const order = ["jp", "en", "sci"];
   settings.numFormat = order[(order.indexOf(settings.numFormat || "jp") + 1) % order.length];
   saveSettings(); renderSettings(); render();
+});
+document.getElementById("compactBtn").addEventListener("click", () => {
+  settings.compact = !settings.compact; saveSettings(); renderSettings();
+});
+// ひとっとび：上の固定欄に隠れないよう、その高さぶん上にずらしてスクロール
+document.getElementById("jumpNav").addEventListener("click", e => {
+  const b = e.target.closest("button[data-jump]");
+  if (!b) return;
+  const target = document.getElementById(b.dataset.jump);
+  const barH = document.querySelector(".top-bar").offsetHeight;
+  window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - barH - 8, behavior: "smooth" });
 });
 document.getElementById("fxBtn").addEventListener("click", () => {
   settings.fx = !settings.fx; saveSettings(); renderSettings();
@@ -2968,8 +2997,9 @@ function render() {
       </div>`).join("");
 
   // タップボタンに量を表示
-  document.getElementById("tapWood").textContent = "🪓 木を切る (+" + fmt(tapAmount()) + ")";
-  document.getElementById("tapStone").textContent = "⛏ 石を掘る (+" + fmt(tapAmount()) + ")";
+  // 数字が大きくなっても折り返しで崩れないよう、量は2行目に小さく出す（変わったときだけ書きかえ）
+  htmlOf("tapWood").value = "🪓 木を切る<br><small>+" + fmt(tapAmount()) + "</small>";
+  htmlOf("tapStone").value = "⛏ 石を掘る<br><small>+" + fmt(tapAmount()) + "</small>";
 
   // おすすめを1つ選ぶ
   // おすすめの計算は重いので、1秒に1回だけにする
