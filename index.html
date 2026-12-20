@@ -370,6 +370,9 @@
       <div id="heroes"></div>
     </details>
 
+    <h2 id="p-riddle">🧙 ふしぎな旅人</h2>
+    <div id="riddle" class="legacy"></div>
+
     <h2 id="p-concert">🎵 村の音楽会</h2>
     <div id="concert" class="legacy"></div>
 
@@ -470,6 +473,8 @@
       <p>2時間に1回、仲間が話しかけてきます（村人タブの「仲間たち」）。返事を選ぶと、その仲間の経験と得意な資源がもらえます。どちらの返事でも損はしません。</p>
       <h3>🏮 大祭</h3>
       <p>図書館と市場があると、記録タブで毎週「大祭」の準備ができます。5つの準備に資源を納めてそろえると、大祭をひらけます（1時間 生産×3＋伝承ポイント+2）。</p>
+      <h3>🧙 ふしぎな旅人</h3>
+      <p>家を3軒建てると、6時間に1回、旅人がなぞかけをしにきます（村人タブ）。正解すると知識と仲間の経験、はずれてもおまけがもらえます。</p>
       <h3>🌠 流れ星</h3>
       <p>夜（20時〜翌4時）に開いていると、イベントで流れ星が出ることがあります。タップして願いごとを1つ選べます。</p>
       <h3>🏛 村の歩み</h3>
@@ -547,7 +552,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "6.7"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "6.8"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -702,6 +707,7 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              riddleAt: 0,        // 最後になぞかけに答えた時刻（転生しても残る）
               decor: {},          // 季節の飾り（転生しても残る）
               quest: null,        // 進行中の物語（例：{ key: "pup", step: 1, res: "food", amount: 300 }、転生しても続く）
               questsDone: {},     // 完結した物語（転生しても残る）
@@ -910,6 +916,67 @@ function renderPond() {
 document.getElementById("pond").addEventListener("click", e => {
   if (!e.target.closest("#pondBtn")) return;
   claimPond(); render(); save();
+});
+
+// ---------------------------------------------------------------------
+//  ふしぎな旅人のなぞかけ（6時間に1回・家を3軒で登場）
+//  なぞなぞに3つの答えから選んで答えます。正解なら知識と仲間の経験、
+//  はずれても旅人がおまけをくれます。a: 答えの候補（0番目が正解。表示するときに並びをまぜる）
+// ---------------------------------------------------------------------
+const RIDDLE_HOURS = 6;
+const RIDDLES = [
+  { q: "パンはパンでも、食べられないパンは？", a: ["フライパン", "メロンパン", "あんパン"] },
+  { q: "上は大水、下は大火事。なーんだ？", a: ["お風呂", "火山", "雨の日のたき火"] },
+  { q: "使えば使うほど、小さくなっていくもの。なーんだ？", a: ["消しゴム", "時計", "帽子"] },
+  { q: "切っても切っても、切れないもの。なーんだ？", a: ["水", "紙", "ひも"] },
+  { q: "とりはとりでも、空を飛ばない「とり」は？", a: ["ちりとり", "つばめ", "すずめ"] },
+  { q: "さかさまにすると、軽くなる動物は？", a: ["イルカ", "ゾウ", "ウマ"] },
+  { q: "お父さんがきらいな果物は？", a: ["パパイヤ", "リンゴ", "バナナ"] },
+  { q: "白い服に赤いぼうし。火をつけると、だんだん小さくなるものは？", a: ["ろうそく", "ゆきだるま", "えんとつ"] },
+  { q: "歯がたくさんあるのに、何も食べないものは？", a: ["くし", "ネコ", "イヌ"] },
+];
+let riddleNow = null; // 今出しているなぞなぞ（保存しない）{ r, order }
+function riddleUnlocked() { return state.built.house >= 3; }
+function riddleWait() { return Math.max(0, (state.riddleAt || 0) + RIDDLE_HOURS * 3600 * 1000 - Date.now()) / 1000; }
+function answerRiddle(i) {
+  if (!riddleNow || riddleWait() > 0) return;
+  const right = riddleNow.order[i] === 0; // 元の0番目が正解
+  state.riddleAt = Date.now();
+  let msg;
+  if (right) {
+    const k = Math.max(10, ratesPerSec().knowledge * 900);
+    state.res.knowledge += k; earn("knowledge", k);
+    giveHeroExp(5, "なぞかけ");
+    state.stats.riddlesRight = (state.stats.riddlesRight || 0) + 1;
+    msg = "🧙 旅人「おみごと！ 答えは『" + riddleNow.r.a[0] + "』じゃ」 📚 知識 +" + fmt(k) + "・仲間の経験 +5";
+    sfx("fanfare");
+  } else {
+    const f = Math.max(10, ratesPerSec().food * 300);
+    state.res.food += f; earn("food", f);
+    msg = "🧙 旅人「ほっほっ、答えは『" + riddleNow.r.a[0] + "』じゃよ。これはおまけじゃ」 🌾 食料 +" + fmt(f);
+    sfx("coin");
+  }
+  addLog(msg);
+  riddleNow = null;
+}
+function renderRiddle() {
+  if (!riddleUnlocked()) { htmlOf("riddle").value = '<div class="item-desc">🔒 家を3軒建てると、ときどき旅人がなぞかけをしにやってきます</div>'; return; }
+  const wait = riddleWait();
+  const right = state.stats.riddlesRight || 0;
+  if (wait > 0) { riddleNow = null; htmlOf("riddle").value = `<div class="item-wait">次の旅人まで あと ${timeText(wait)}</div><div class="ach">これまでの正解：${right}問</div>`; return; }
+  if (!riddleNow) {
+    const r = RIDDLES[Math.floor(Math.random() * RIDDLES.length)];
+    const order = [0, 1, 2].sort(() => Math.random() - 0.5); // 答えの並びをまぜる
+    riddleNow = { r, order };
+  }
+  htmlOf("riddle").value = `<div class="talk-q">🧙 旅人「${riddleNow.r.q}」</div>` +
+    riddleNow.order.map((o, i) => `<button class="talk-a" data-riddle="${i}">${riddleNow.r.a[o]}</button>`).join("") +
+    `<div class="ach">正解すると知識と仲間の経験。はずれてもおまけがもらえます（${RIDDLE_HOURS}時間に1回）</div>`;
+}
+document.getElementById("riddle").addEventListener("click", e => {
+  const b = e.target.closest("button[data-riddle]");
+  if (!b) return;
+  answerRiddle(Number(b.dataset.riddle)); render(); save();
 });
 
 // ---------------------------------------------------------------------
@@ -1871,6 +1938,7 @@ const ACHIEVEMENTS = [
   { key: "quest1",    name: "村の語り部",     desc: "物語を1つ完結させる",       check: () => Object.keys(state.questsDone).length >= 1 },
   { key: "questall",  name: "物語の村",       desc: "物語をすべて完結させる",     check: () => QUESTS.every(q => state.questsDone[q.key]) },
   { key: "decor12",   name: "四季の村",       desc: "季節の飾りを12種類すべて集める", check: () => decorCount() >= DECORS.length },
+  { key: "riddle10",  name: "なぞとき名人",   desc: "旅人のなぞかけに10問正解する", check: () => (state.stats.riddlesRight || 0) >= 10 },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -1960,7 +2028,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2623,7 +2691,8 @@ function renderDots() {
   const sr = state.seasonReq;
   const reqOk = state.requests.some(r => state.res[r.key] >= r.amount) || (sr && !sr.done && state.res[sr.key] >= sr.amount) || questReady();
   const concertOk = concertUnlocked() && concertWait() <= 0 && !concert; // 音楽会が開ける
-  const talkOk = Object.keys(state.heroes).length > 0 && talkWait() <= 0;   // 仲間が話したがっている
+  const talkOk = (Object.keys(state.heroes).length > 0 && talkWait() <= 0)   // 仲間が話したがっている
+    || (riddleUnlocked() && riddleWait() <= 0);                              // 旅人が来ている
   const pondOk = pondUnlocked() && pondStock() >= POND_MAX;            // 釣り池がいっぱい
   document.getElementById("dot-people").classList.toggle("on", !!(expReady || expIdle || reqOk || concertOk || pondOk || talkOk));
   document.getElementById("dot-record").classList.toggle("on", canJourney() || weeklyClaimable() || festReady());
@@ -3688,6 +3757,10 @@ function todoItems() {
     const w = talkWait();
     items.push({ name: "💬 おしゃべり", goto: "p-hero", ready: w <= 0, text: w <= 0 ? "話しかけられている" : left(w) });
   }
+  if (riddleUnlocked()) {
+    const w = riddleWait();
+    items.push({ name: "🧙 なぞかけ", goto: "p-riddle", ready: w <= 0, text: w <= 0 ? "旅人が来ている" : left(w) });
+  }
   if (concertUnlocked()) {
     const w = concertWait();
     items.push({ name: "🎵 音楽会", goto: "p-concert", ready: w <= 0, text: w <= 0 ? "開ける" : left(w) });
@@ -4210,6 +4283,7 @@ function render() {
   renderAchievements();
   renderLegacy();
   renderWeekly();
+  renderRiddle();
   renderDecor();
   renderQuest();
   renderAlbum();
@@ -4368,6 +4442,7 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    s.riddleAt = saved.riddleAt || 0;
     Object.assign(s.decor, saved.decor);
     s.quest = saved.quest || null;
     Object.assign(s.questsDone, saved.questsDone);
