@@ -250,6 +250,7 @@
   .guide details > summary { cursor: pointer; padding: 4px 0; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
+  .play-stage { font-size: 26px; letter-spacing: 2px; text-align: center; padding: 6px 0; word-break: break-all; }
   .hearts { color: #d9534f; font-size: 12px; }
   .person-row { padding: 4px 0; border-bottom: 1px dashed #e3d9c6; font-size: 13px; }
   .jump button.jump-rec { background: #fbe9b0; box-shadow: 0 0 0 1px #e2b33c inset; }
@@ -405,6 +406,9 @@
     <h2 id="p-concert">🎵 村の音楽会</h2>
     <div id="concert" class="legacy"></div>
 
+    <h2 id="p-play">🎐 季節のあそび</h2>
+    <div id="seasonPlay" class="legacy"></div>
+
     <h2 id="p-omikuji">おみくじ</h2>
     <div id="omikuji" class="legacy"></div>
 
@@ -524,7 +528,9 @@
         <h3>村人の仕事と仲間たち</h3>
         <p>家1軒につき村人が2人増えます。仕事に割り振るとその資源が増えます（季節が変わったら「おまかせ」を押し直すのがおすすめ）。家が増えると名前のある仲間がやってきて、経験を積むとレベルが上がり、得意な資源が増えます。</p>
         <h3>村のひとびと</h3>
-        <p>仲間以外の村人にも名前があり、「👥 村のひとびと」で一覧とひとことが見られます。30分ごとにだれかが話しかけてくるので、あいさつするとおすそわけがもらえます。ときどき届く「🙏 おねがい」をかなえるとお礼がもらえ、その人とのなかよし度（♥）が上がります。</p>
+        <p>仲間以外の村人にも名前があり、「👥 村のひとびと」で一覧とひとことが見られます。30分ごとにだれかが話しかけてくるので、あいさつするとおすそわけがもらえます。ときどき届く「🙏 おねがい」をかなえるとお礼がもらえ、その人とのなかよし度（♥）が上がります。5回かなえると親友になり、毎日贈り物が届きます。</p>
+        <h3>季節のあそび</h3>
+        <p>家が3軒になると、季節（6時間）ごとに1回、花つみ・花火大会・落ち葉ひろい・雪だるま作りで遊べます。完成するとその季節に増える資源がもらえます。</p>
       </details>
 
       <details><summary><b>🏰 にぎやかな村へ（建物タブ）</b></summary>
@@ -600,7 +606,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "8.1"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "8.2"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -751,6 +757,7 @@ function newState() {
               favor: null,       // 村人のおねがい（例：{ p: 3, kind: "res", key: "wood", amount: 200 }）
               favorAt: 0,        // 次のおねがいが出る時刻
               bonds: {},
+              play: { slot: "", n: 0, done: false }, // 季節のあそび（季節ごとに1回）
               friendGiftDay: "", // 親友から贈り物をもらった日         // 村人ごとのなかよし度（おねがいをかなえた回数）     // あいさつ済みの時間帯（30分ごとに新しい村人が話しかけてくる）
               monument: 0,
               daily: { last: "", streak: 0 },
@@ -2131,7 +2138,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds, friendGiftDay: state.friendGiftDay,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds, friendGiftDay: state.friendGiftDay, play: state.play,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -3528,6 +3535,69 @@ function seasonSlot() {
   const d = new Date(Date.now());
   return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate() + "-" + currentSeason().key;
 }
+// ---------------------------------------------------------------------
+//  季節のあそび（8.2）
+//  季節（6時間）ごとに1回、タップで遊べる小さなあそびがあります。
+//  決まった回数タップすると完成し、その季節に増える資源の5分ぶんがもらえます。
+// ---------------------------------------------------------------------
+const SEASON_PLAYS = {
+  spring: { name: "🌷 花つみ",       need: 9,  verb: "花をつむ",       done: "花かんむりができた！",  stage: n => "🌱".repeat(9 - n) + "🌷".repeat(n) },
+  summer: { name: "🎆 花火大会",     need: 6,  verb: "花火を打ち上げる", done: "夜空に大輪の花！",     stage: n => "🌃" + "🎆".repeat(n) + "　".repeat(6 - n) },
+  autumn: { name: "🍂 落ち葉ひろい", need: 8,  verb: "落ち葉をひろう",   done: "焼きいもができた！🍠", stage: n => "🍂".repeat(8 - n) + "🧺" + (n ? "×" + n : "") },
+  winter: { name: "⛄ 雪だるま作り", need: 10, verb: "雪玉をころがす",   done: "りっぱな雪だるまが完成！", stage: n => n >= 10 ? "⛄" : "⚪".repeat(Math.ceil(n / 2) || 1) + " " + "❄️".repeat(3) },
+};
+function seasonPlayUnlocked() { return state.built.house >= 3; }
+// 今の季節のあそびの進み具合（季節が変わったら、最初から）
+function seasonPlayState() {
+  const slot = seasonSlot();
+  if (!state.play || state.play.slot !== slot) state.play = { slot, n: 0, done: false };
+  return state.play;
+}
+function seasonPlayReward() {
+  const rates = ratesPerSec();
+  let key = SEASON_REQUESTS[currentSeason().key].key;
+  if (!(rates[key] > 0)) key = "wood"; // まだその資源が増えていないときは木にする（序盤に金貨が先に手に入らないように）
+  const rate = Math.max(rates[key] || 0, 0);
+  return { [key]: Math.max(50, Math.round(rate * 300)) };
+}
+function seasonPlayTap(x, y) {
+  const ps = seasonPlayState();
+  if (ps.done) return;
+  const def = SEASON_PLAYS[currentSeason().key];
+  ps.n++;
+  sfx("tap"); vibrate(8);
+  if (currentSeason().key === "summer") confetti(x, y - 120 - Math.random() * 100, 24, 110); // 花火
+  else confetti(x, y, 8, 50);
+  if (ps.n >= def.need) {
+    ps.done = true;
+    const gift = seasonPlayReward();
+    for (const k in gift) { state.res[k] += gift[k]; earn(k, gift[k]); }
+    state.stats.seasonPlays = (state.stats.seasonPlays || 0) + 1;
+    addLog("🎐 " + def.name + "：" + def.done + " ごほうび：" + lootText(gift, "・"));
+    floatText(x, y, def.done);
+    sfx("coin");
+  }
+}
+function renderSeasonPlay() {
+  if (!seasonPlayUnlocked()) { htmlOf("seasonPlay").value = '<div class="item-desc">🔒 家を3軒建てると、季節ごとのあそびができます</div>'; return; }
+  const ps = seasonPlayState();
+  const def = SEASON_PLAYS[currentSeason().key];
+  htmlOf("seasonPlay").value = `
+    <div><b>${def.name}</b>（${currentSeason().name}のあいだに1回）</div>
+    <div class="play-stage">${def.stage(Math.min(ps.n, def.need))}</div>
+    ${ps.done
+      ? `<div class="item-desc">✨ ${def.done}　次の季節まで ${coarseTime(secToNextSeason())}</div>`
+      : `<button data-play="1">${def.verb}（${ps.n} / ${def.need}）</button>
+         <div class="item-desc">完成すると ${lootText(seasonPlayReward(), "・")} がもらえます</div>`}`;
+}
+document.getElementById("seasonPlay").addEventListener("click", e => {
+  const b = e.target.closest("button[data-play]");
+  if (!b) return;
+  const r = b.getBoundingClientRect();
+  seasonPlayTap(r.left + r.width / 2, r.top);
+  render();
+});
+
 function updateSeasonRequest() {
   const slot = seasonSlot();
   if (state.seasonReq && state.seasonReq.slot === slot) return;
@@ -4213,6 +4283,10 @@ function todoItems() {
     const w = riddleWait();
     items.push({ name: "🧙 なぞかけ", goto: "p-riddle", ready: w <= 0, text: w <= 0 ? "旅人が来ている" : left(w) });
   }
+  if (seasonPlayUnlocked()) {
+    const done = seasonPlayState().done;
+    items.push({ name: "🎐 季節のあそび", goto: "p-play", ready: !done, text: done ? "次の季節まで " + coarseTime(secToNextSeason()) : SEASON_PLAYS[currentSeason().key].name });
+  }
   if (concertUnlocked()) {
     const w = concertWait();
     items.push({ name: "🎵 音楽会", goto: "p-concert", ready: w <= 0, text: w <= 0 ? "開ける" : left(w) });
@@ -4800,6 +4874,7 @@ function render() {
   renderJobs();
   renderPeople();
   renderFavor();
+  renderSeasonPlay();
   renderName();
   renderRequests();
   renderTrade();
