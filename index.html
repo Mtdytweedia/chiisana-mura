@@ -286,6 +286,9 @@
 
     <h2 id="h-trade">交易所</h2>
     <div id="trade" class="legacy"></div>
+
+    <h2>🐪 キャラバン</h2>
+    <div id="caravan" class="legacy"></div>
   </section>
 
   <!-- ===== タブ2：村人 ===== -->
@@ -429,7 +432,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "4.7"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "4.8"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -580,6 +583,8 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              caravan: null,      // 今来ているキャラバン（転生でリセット）
+              curios: {},         // 集めた珍品（転生しても残る）
               seasonReq: null,    // 季節の依頼（転生でリセット）       // 今週のお題（例：{ week: "2026-12-21", tasks: [...] }、転生しても残る）
               synergies: {} };    // 一度発動した組み合わせボーナス（お知らせ用、転生でリセット） // おみくじを最後に引いた時刻と結果       // 仲間たち（例：{ hana: { exp: 12 } }、転生しても残る）        // 図鑑（転生しても残る） // 受け取った行事のおくりもの（例："2026-xmas"） // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
@@ -687,6 +692,7 @@ function globalMult() {
   m *= 1 + TREASURE_BONUS * Object.keys(state.treasures).length; // 宝物1つにつき +3%
   m *= 1 + SOUVENIR_BONUS * souvenirCount();                     // 記念品1つにつき +2%
   m *= 1 + WEEKLY_MEDAL_BONUS * (state.stats.weeklyMedals || 0); // 週の勲章1つにつき +1%
+  m *= 1 + CURIO_BONUS * curioCount();                            // 珍品1つにつき +1%
   if (boostActive()) m *= state.boost.mult; // イベント「豊作の祭り」中
   return m;
 }
@@ -1401,6 +1407,7 @@ const ACHIEVEMENTS = [
   { key: "req10",     name: "頼れる村",       desc: "依頼を10件届ける",         check: () => (state.stats.requests || 0) >= 10 },
   { key: "weekly1",   name: "がんばり屋の村", desc: "週の勲章を手に入れる",     check: () => (state.stats.weeklyMedals || 0) >= 1 },
   { key: "seasons4",  name: "四季の友",       desc: "春・夏・秋・冬の季節の依頼をすべて届ける", check: () => Object.keys(state.stats.seasonKinds || {}).length >= 4 },
+  { key: "curio6",    name: "目利きの村",     desc: "珍品を6つ集める",          check: () => curioCount() >= 6 },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -1489,7 +1496,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly, curios: state.curios,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2204,6 +2211,98 @@ function doTrade(ratio) {
   addLog("⚖ 交易所で " + RESOURCES.find(r => r.key === tradeFrom).name + " " + fmt(amount) +
          " を " + RESOURCES.find(r => r.key === tradeTo).name + " " + fmt(got) + " に交換した。");
 }
+// =====================================================================
+//  キャラバンの定期便
+//  市場を建てると、3時間ごとに旅のキャラバンがやってきます。
+//  ・お得な取引が2つ（それぞれ1回だけ。交易所より5割お得）
+//  ・珍品が1つ（買うと「珍品の棚」に飾られ、1つにつき生産 +1%。旅立っても残る）
+// =====================================================================
+const CARAVAN_HOURS = 3;
+const CURIO_BONUS = 0.01;
+const CURIOS = [
+  { key: "pot",     name: "🏺 古い壺" },        { key: "lamp",    name: "🪔 魔法のランプ" },
+  { key: "compass", name: "🧭 金の羅針盤" },    { key: "chime",   name: "🎐 ガラスの風鈴" },
+  { key: "doll",    name: "🪆 木彫りの人形" },  { key: "feather", name: "🦚 孔雀の羽" },
+  { key: "shell",   name: "🐚 歌う貝殻" },      { key: "map",     name: "📜 古地図の切れ端" },
+  { key: "tea",     name: "🍵 東方の茶器" },    { key: "charm",   name: "🧿 青い護り石" },
+  { key: "harp",    name: "🎻 小さな竪琴" },    { key: "mirror",  name: "🪞 銀の手鏡" },
+];
+function curioCount() { return Object.keys(state.curios || {}).length; }
+// 今のキャラバンの番号（3時間ごとに1つ増える）
+function caravanSlot() { return Math.floor(Date.now() / (CARAVAN_HOURS * 3600 * 1000)); }
+function secToNextCaravan() { return ((caravanSlot() + 1) * CARAVAN_HOURS * 3600 * 1000 - Date.now()) / 1000; }
+// 番号が変わっていたら、新しい品ぞろえを作る（番号から決まるので、同じ時間帯なら同じ品ぞろえ）
+function updateCaravan() {
+  if (state.built.market < 1) return;
+  const slot = caravanSlot();
+  if (state.caravan && state.caravan.slot === slot) return;
+  const rates = ratesPerSec();
+  const kinds = RESOURCES.filter(r => r.key !== "knowledge" && rates[r.key] > 0).map(r => r.key);
+  const deals = [];
+  for (let i = 0; i < 2 && kinds.length >= 2; i++) {
+    const give = kinds[Math.floor(hash01(slot * 31 + i) * kinds.length)];
+    const others = kinds.filter(k => k !== give);
+    const get = others[Math.floor(hash01(slot * 37 + i) * others.length)];
+    const giveAmt = Math.ceil(rates[give] * 20 * 60); // 生産の20分ぶん
+    const getAmt = Math.floor(giveAmt * VALUE_WEIGHT[give] / VALUE_WEIGHT[get] * 1.5);
+    deals.push({ give, giveAmt, get, getAmt, done: false });
+  }
+  const left = CURIOS.filter(c => !state.curios[c.key]);
+  const curio = left.length ? left[Math.floor(hash01(slot * 41) * left.length)].key : null;
+  state.caravan = { slot, deals, curio, curioCost: Math.ceil(Math.max(500, rates.gold * 3600)), curioDone: false };
+  if (gameStarted) addLog("🐪 キャラバンが村にやってきた。（建物タブの下）");
+  debugLog("キャラバン", state.caravan);
+}
+function caravanDeal(i) {
+  const d = state.caravan && state.caravan.deals[i];
+  if (!d || d.done || state.res[d.give] < d.giveAmt) return;
+  state.res[d.give] -= d.giveAmt;
+  state.res[d.get] += d.getAmt; earn(d.get, d.getAmt);
+  d.done = true;
+  addLog("🐪 キャラバンと取引した。" + resName(d.get) + " +" + fmt(d.getAmt));
+  sfx("build"); vibrate(20);
+}
+function buyCurio() {
+  const c = state.caravan;
+  if (!c || !c.curio || c.curioDone || state.res.gold < c.curioCost) return;
+  state.res.gold -= c.curioCost;
+  state.curios[c.curio] = true;
+  c.curioDone = true;
+  const cu = CURIOS.find(x => x.key === c.curio);
+  addLog("🐪 珍品「" + cu.name + "」を手に入れた！ 珍品の棚に飾った（" + curioCount() + "/" + CURIOS.length + "・生産 +" + curioCount() + "%）");
+  showBanner(cu.name + " を手に入れた！"); sfx("upgrade"); flash(); vibrate([20, 30, 20]);
+}
+function resName(key) { return RESOURCES.find(r => r.key === key).name; }
+function renderCaravan() {
+  if (state.built.market < 1) { htmlOf("caravan").value = '<div class="item-desc">🔒 市場を建てると、3時間ごとにキャラバンが来ます</div>'; return; }
+  updateCaravan();
+  const c = state.caravan;
+  const deals = c.deals.map((d, i) => {
+    const ok = state.res[d.give] >= d.giveAmt;
+    return `<div class="request"><div>${resName(d.give)} ${fmt(d.giveAmt)} → <b>${resName(d.get)} ${fmt(d.getAmt)}</b></div>
+      <div class="job-tools">${d.done ? "✅ 取引ずみ" : `<button data-caravan="${i}" ${ok ? "" : "disabled"}>取引する</button>`}</div></div>`;
+  }).join("");
+  let curio = "";
+  if (c.curio) {
+    const cu = CURIOS.find(x => x.key === c.curio);
+    const ok = state.res.gold >= c.curioCost;
+    curio = `<div class="request"><div>珍品：<b>${cu.name}</b>（生産 +1%・ずっと残る）</div>
+      <div class="item-cost">🪙 金貨 ${fmt(c.curioCost)}</div>
+      <div class="job-tools">${c.curioDone ? "✅ 買った" : `<button data-curio="1" ${ok ? "" : "disabled"}>買う</button>`}</div></div>`;
+  }
+  const shelf = CURIOS.map(x => state.curios[x.key] ? x.name.split(" ")[0] : "▫️").join("");
+  htmlOf("caravan").value = deals + curio +
+    `<div class="item-wait">次のキャラバンまで あと ${timeText(secToNextCaravan())}（来ると品ぞろえが入れかわります）</div>
+     <div class="ach">珍品の棚 ${curioCount()}/${CURIOS.length}（生産 +${curioCount()}%）<br>${shelf}</div>`;
+}
+document.getElementById("caravan").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.caravan !== undefined) caravanDeal(Number(b.dataset.caravan));
+  else if (b.dataset.curio) buyCurio();
+  render(); save();
+});
+
 function renderTrade() {
   if (state.built.market < 1) { htmlOf("trade").value = '<div class="item-desc">🔒 市場を建てると使えます</div>'; return; }
   const btns = (side, cur) => RESOURCES.filter(r => r.key !== "knowledge").map(r =>
@@ -3071,6 +3170,7 @@ function render() {
   renderAchievements();
   renderLegacy();
   renderWeekly();
+  renderCaravan();
 
   // ログ
   htmlOf("log").value = state.log.map(t => "<p>" + t + "</p>").join("");
@@ -3211,6 +3311,8 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    s.caravan = saved.caravan || null;
+    Object.assign(s.curios, saved.curios);
     s.seasonReq = saved.seasonReq || null;
     Object.assign(s.synergies, saved.synergies);
     s.nextRequestAt = saved.nextRequestAt || 0;
