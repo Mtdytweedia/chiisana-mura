@@ -168,6 +168,18 @@
     text-shadow: 0 1px 0 #fff, 0 0 6px #fff;
     animation: floatUp 0.9s ease-out forwards;
   }
+  /* 実績を達成したときに上から降ってくるトロフィー（--x は横の位置、--r は回転） */
+  .trophy-drop {
+    position: absolute; top: -40px; font-size: 28px;
+    animation: trophyFall var(--t, 1.8s) ease-in forwards;
+  }
+  @keyframes trophyFall {
+    0%   { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+    85%  { opacity: 1; }
+    100% { transform: translate(var(--dx, 0px), 105vh) rotate(var(--r, 180deg)); opacity: 0; }
+  }
+  /* 資源の数字が増えた/減ったときに、背景をふわっと色づける（透明度はJSで少しずつ下げる） */
+  .res-value { border-radius: 6px; padding: 0 2px; }
   @keyframes floatUp {
     0%   { transform: translate(-50%, 0) scale(0.6); opacity: 0; }
     15%  { transform: translate(-50%, -10px) scale(1.25); opacity: 1; }
@@ -238,6 +250,7 @@
   .guide details > summary { cursor: pointer; padding: 4px 0; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
+  .jump button.jump-rec { background: #fbe9b0; box-shadow: 0 0 0 1px #e2b33c inset; }
   /* 説明をかくす（設定「カードを小さく」） */
   body.compact #buildings .item-desc, body.compact #upgrades .item-desc { display: none; }
   .flash { position: absolute; inset: 0; background: #fff3c4; animation: flash 0.5s ease-out forwards; }
@@ -300,6 +313,7 @@
 
     <!-- 下の欄へひとっとび（建物タブは長いので） -->
     <div class="jump" id="jumpNav">
+      <button data-jump="rec" class="jump-rec">⭐ おすすめ</button>
       <button data-jump="h-build">🏠 建物</button>
       <button data-jump="h-upgrade">⬆ 改良</button>
       <button data-jump="h-research">🔬 研究</button>
@@ -567,7 +581,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "7.4"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "7.5"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -1760,8 +1774,23 @@ document.getElementById("compactBtn").addEventListener("click", () => {
 document.getElementById("jumpNav").addEventListener("click", e => {
   const b = e.target.closest("button[data-jump]");
   if (!b) return;
+  if (b.dataset.jump === "rec") { scrollToRecommend(); return; }
   scrollToHeading(b.dataset.jump);
 });
+// ⭐おすすめのボタン（建物・改良の中で光っているもの）まで画面をスクロールする
+function scrollToRecommend() {
+  const target = document.querySelector("#tab-build button.recommend");
+  if (!target) { // おすすめが見つからないとき（全部買えた等）
+    floatText(window.innerWidth / 2, window.innerHeight * 0.4, "いまはおすすめなし");
+    return;
+  }
+  const barH = document.querySelector(".top-bar").offsetHeight;
+  const rect = target.getBoundingClientRect();
+  // 画面の上の固定欄の下、少し余白をあけた位置へ
+  window.scrollTo({ top: rect.top + window.scrollY - barH - 60, behavior: "smooth" });
+  // 着いたころに、ぽよんと弾ませて場所を知らせる
+  setTimeout(() => pop(target), 450);
+}
 document.getElementById("fxBtn").addEventListener("click", () => {
   settings.fx = !settings.fx; saveSettings(); renderSettings();
 });
@@ -1994,9 +2023,28 @@ function checkAchievements() {
     if (gameStarted) {
       floatText(window.innerWidth / 2, window.innerHeight * 0.3, "🏆 " + a.name);
       confetti(window.innerWidth / 2, window.innerHeight * 0.3, 30, 150);
+      trophyRain(14);
       vibrate([20, 30, 20]);
     }
   });
+}
+
+// 画面の上からトロフィーを count 個降らせる（実績達成の演出）
+const TROPHY_ICONS = ["🏆", "🏆", "🥇", "🎖", "⭐"];
+function trophyRain(count) {
+  if (!settings.fx) return;
+  for (let i = 0; i < count; i++) {
+    const el = document.createElement("div");
+    el.className = "trophy-drop";
+    el.textContent = TROPHY_ICONS[i % TROPHY_ICONS.length];
+    const t = 1.4 + Math.random() * 0.8;                       // 落ちる時間（秒）
+    el.style.left = (Math.random() * 92) + "%";                // 横の位置
+    el.style.animationDelay = (Math.random() * 0.6) + "s";     // ばらばらに落ち始める
+    el.style.setProperty("--t", t + "s");
+    el.style.setProperty("--dx", ((Math.random() - 0.5) * 80) + "px");
+    el.style.setProperty("--r", ((Math.random() - 0.5) * 540) + "deg");
+    addFx(el, (t + 0.7) * 1000);
+  }
 }
 
 // 実績の一覧を描く
@@ -4361,6 +4409,32 @@ function htmlOf(id) {
   };
 }
 let recCache = { time: 0, key: null }; // おすすめの計算結果をしばらく覚えておく
+
+// ---------------------------------------------------------------------
+//  資源の数字の色ふわっ（7.5）
+//  前に描いたときの量と比べて、減っていたら赤、ふつうの生産より大きく
+//  増えていたら緑の背景をつけ、0.8秒かけて少しずつ消していきます。
+//  （数字は毎回描き直されるので、CSSアニメではなく透明度を計算して付ける）
+// ---------------------------------------------------------------------
+const RES_FLASH_MS = 800;
+const resFlash = {};   // 資源ごとの { last: 前の量, at: 光り始めた時刻, up: 増えたか }
+function resFlashStyle(key, rate) {
+  const now = Date.now();
+  const v = state.res[key];
+  const f = resFlash[key] || (resFlash[key] = { last: v, lastAt: now, at: 0, up: true });
+  const diff = v - f.last;
+  const dt = Math.max(0.2, (now - f.lastAt) / 1000);
+  // ふつうの生産（1秒あたり rate）の3倍より多く増えたら「どっと増えた」とみなす
+  // 工房で使われて少しずつ減っている資源（rate がマイナス）は、ふだんの減りより大きいときだけ
+  const downLine = rate < 0 ? rate * dt * 3 : -1e-9;
+  if (diff < downLine && settings.fx) { f.at = now; f.up = false; }
+  else if (diff > Math.max(1, Math.abs(rate) * dt * 3) && settings.fx) { f.at = now; f.up = true; }
+  f.last = v; f.lastAt = now;
+  const left = 1 - (now - f.at) / RES_FLASH_MS;   // 1 → 0 に向かって薄くなる
+  if (left <= 0) return "";
+  const a = (0.45 * left).toFixed(2);
+  return f.up ? ` style="background:rgba(107,190,78,${a})"` : ` style="background:rgba(226,90,70,${a})"`;
+}
 function render() {
   const rates = ratesPerSec();
   const total = Object.values(state.built).reduce((a, b) => a + b, 0);
@@ -4381,7 +4455,7 @@ function render() {
     .map(r => `
       <div>
         <div class="res-name">${r.name}</div>
-        <div class="res-value">${fmt(state.res[r.key])}</div>
+        <div class="res-value"${resFlashStyle(r.key, rates[r.key])}>${fmt(state.res[r.key])}</div>
         <div class="res-rate">${rates[r.key] >= 0 ? "+" : ""}${fmt(rates[r.key])} /秒</div>
       </div>`).join("");
 
