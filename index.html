@@ -51,6 +51,7 @@
   .tap-row button { background: #6b8e4e; color: #fff; text-align: center; font-weight: bold; }
   .item-title { font-weight: bold; }
   .stars { color: #e2a500; letter-spacing: -1px; }
+  .request.season-req { border: 2px dashed #d9a54e; border-radius: 8px; background: #fff8e6; padding: 6px 8px; margin-bottom: 6px; }
   .star-next { font-size: 11px; font-weight: normal; color: #8a7a62; margin-left: 4px; }
   .item-desc { font-size: 12px; color: #8a7a62; }
   .item-cost { font-size: 13px; }
@@ -412,7 +413,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "4.5"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "4.6"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -562,7 +563,8 @@ function newState() {
               codex: {},
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
-              weekly: null,       // 今週のお題（例：{ week: "2026-12-21", tasks: [...] }、転生しても残る）
+              weekly: null,
+              seasonReq: null,    // 季節の依頼（転生でリセット）       // 今週のお題（例：{ week: "2026-12-21", tasks: [...] }、転生しても残る）
               synergies: {} };    // 一度発動した組み合わせボーナス（お知らせ用、転生でリセット） // おみくじを最後に引いた時刻と結果       // 仲間たち（例：{ hana: { exp: 12 } }、転生しても残る）        // 図鑑（転生しても残る） // 受け取った行事のおくりもの（例："2026-xmas"） // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
@@ -1369,6 +1371,7 @@ const ACHIEVEMENTS = [
   { key: "treasureAll", name: "伝説の収集家", desc: "宝物をすべて集める",       check: () => Object.keys(state.treasures).length >= TREASURES.length },
   { key: "req10",     name: "頼れる村",       desc: "依頼を10件届ける",         check: () => (state.stats.requests || 0) >= 10 },
   { key: "weekly1",   name: "がんばり屋の村", desc: "週の勲章を手に入れる",     check: () => (state.stats.weeklyMedals || 0) >= 1 },
+  { key: "seasons4",  name: "四季の友",       desc: "春・夏・秋・冬の季節の依頼をすべて届ける", check: () => Object.keys(state.stats.seasonKinds || {}).length >= 4 },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -1848,7 +1851,8 @@ document.getElementById("weekly").addEventListener("click", e => {
 function renderDots() {
   const expReady = state.expedition && Date.now() >= state.expedition.end;
   const expIdle = !state.expedition && villagersFree() >= 2;
-  const reqOk = state.requests.some(r => state.res[r.key] >= r.amount);
+  const sr = state.seasonReq;
+  const reqOk = state.requests.some(r => state.res[r.key] >= r.amount) || (sr && !sr.done && state.res[sr.key] >= sr.amount);
   document.getElementById("dot-people").classList.toggle("on", !!(expReady || expIdle || reqOk));
   document.getElementById("dot-record").classList.toggle("on", canJourney() || weeklyClaimable());
   // ブラウザのタブ名にも、遠征の帰還を表示
@@ -2067,7 +2071,63 @@ function deliverRequest(i) {
   flash(); vibrate([20, 30, 40]);
 }
 
+// ---------------------------------------------------------------------
+//  季節の依頼：季節（6時間）ごとに1つだけ出る、特別な依頼。
+//  その季節らしい資源を届けると、知識と仲間の経験がもらえる。
+// ---------------------------------------------------------------------
+const SEASON_REQUESTS = {
+  spring: { key: "food",  who: "🌸 花見の世話役", reason: "お花見のごちそうを用意したい" },
+  summer: { key: "wood",  who: "☀️ 夏祭りの係",   reason: "やぐらを組む木が足りない" },
+  autumn: { key: "gold",  who: "🍁 収穫祭の長",   reason: "収穫祭の景品を買いそろえたい" },
+  winter: { key: "stone", who: "❄️ 雪国の旅人",   reason: "吹雪をしのぐ石の小屋を建てたい" },
+};
+// 今の季節の「区切り」を表す文字（例："2026-12-21-spring"）。冬(0〜6時)も日付で区別できる
+function seasonSlot() {
+  const d = new Date(Date.now());
+  return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate() + "-" + currentSeason().key;
+}
+function updateSeasonRequest() {
+  const slot = seasonSlot();
+  if (state.seasonReq && state.seasonReq.slot === slot) return;
+  const se = currentSeason(), def = SEASON_REQUESTS[se.key];
+  const rate = ratesPerSec()[def.key];
+  if (!(rate > 0)) { state.seasonReq = null; return; } // まだその資源を作れないときは出さない
+  state.seasonReq = { slot, season: se.key, key: def.key, amount: Math.ceil(rate * 3600), done: false }; // 1時間ぶん
+  if (gameStarted) addLog("📮 " + def.who + "から、季節の依頼が届いた。");
+}
+// お礼：知識（今の生産30分ぶん、最低10）＋ 仲間の経験 30
+function seasonReward() { return Math.max(10, ratesPerSec().knowledge * 1800) * clothMult(); }
+function deliverSeasonRequest() {
+  const r = state.seasonReq;
+  if (!r || r.done || state.res[r.key] < r.amount) return;
+  state.res[r.key] -= r.amount;
+  const k = seasonReward();
+  state.res.knowledge += k; earn("knowledge", k);
+  r.done = true;
+  state.stats.seasonReqs = (state.stats.seasonReqs || 0) + 1;
+  state.stats.seasonKinds = Object.assign({}, state.stats.seasonKinds, { [r.season]: true });
+  giveHeroExp(30, "季節の依頼");
+  addLog("📮 " + SEASON_REQUESTS[r.season].who + "の依頼を届けた。お礼に 📚 知識 " + fmt(k) + "！ 仲間たちも張り切っている。");
+  sfx("upgrade"); flash(); vibrate([20, 30, 40]);
+}
+function seasonRequestHtml() {
+  const r = state.seasonReq;
+  if (!r) return "";
+  const def = SEASON_REQUESTS[r.season];
+  if (r.done) return `<div class="request season-req"><div><b>${def.who}</b>「ありがとう！ 次の季節もよろしくね」</div>
+    <div class="item-wait">次の季節の依頼まで あと ${timeText(secToNextSeason())}</div></div>`;
+  const ok = state.res[r.key] >= r.amount;
+  const name = RESOURCES.find(x => x.key === r.key).name;
+  return `<div class="request season-req">
+    <div><b>${def.who}</b>「${def.reason}」<span class="badge">季節限定</span></div>
+    <div class="item-cost">届ける：${name} ${fmt(r.amount)}${ok ? "" : `（あと ${fmt(r.amount - state.res[r.key])}）`}</div>
+    <div class="item-effect">お礼：📚 知識 ${fmt(seasonReward())}・仲間の経験 +30</div>
+    <div class="item-wait">季節が変わるまで あと ${timeText(secToNextSeason())}</div>
+    <div class="job-tools"><button data-seasonreq="1" ${ok ? "" : "disabled"}>届ける</button></div></div>`;
+}
+
 function renderRequests() {
+  updateSeasonRequest();
   const list = state.requests.map((r, i) => {
     const ok = state.res[r.key] >= r.amount;
     const name = RESOURCES.find(x => x.key === r.key).name;
@@ -2081,7 +2141,7 @@ function renderRequests() {
       </div></div>`;
   }).join("");
   const next = Math.max(0, (state.nextRequestAt - Date.now()) / 1000);
-  htmlOf("requests").value = (list || '<div class="item-desc">今は依頼がありません</div>') +
+  htmlOf("requests").value = seasonRequestHtml() + (list || '<div class="item-desc">今は依頼がありません</div>') +
     (state.requests.length < REQUEST_MAX ? `<div class="item-wait">次の依頼まで あと ${timeText(next)}</div>` : "") +
     `<div class="ach">これまでに届けた依頼：${state.stats.requests || 0}件</div>`;
 }
@@ -2089,7 +2149,8 @@ function renderRequests() {
 document.getElementById("requests").addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b) return;
-  if (b.dataset.req !== undefined) deliverRequest(Number(b.dataset.req));
+  if (b.dataset.seasonreq) deliverSeasonRequest();
+  else if (b.dataset.req !== undefined) deliverRequest(Number(b.dataset.req));
   else if (b.dataset.reqdel !== undefined) state.requests.splice(Number(b.dataset.reqdel), 1);
   checkNewThings(); render(); save();
 });
@@ -3120,6 +3181,7 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    s.seasonReq = saved.seasonReq || null;
     Object.assign(s.synergies, saved.synergies);
     s.nextRequestAt = saved.nextRequestAt || 0;
     // 万が一、数字が壊れていた（NaN や 無限大、保存で null になったもの）ら 0 に直す
