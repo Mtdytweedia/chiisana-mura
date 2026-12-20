@@ -483,6 +483,11 @@
       <summary id="albumSum"><b>📸 村の記念アルバム</b></summary>
       <div id="album"></div>
     </details>
+    <!-- 村の伝記（10.0）：これまでの歩みを1ページにまとめたもの -->
+    <details id="bioBox" class="legacy">
+      <summary id="bioSum"><b>📜 村の伝記</b></summary>
+      <div id="bio"></div>
+    </details>
 
     <h2>実績</h2>
     <!-- details は、タップで開いたり閉じたりできる入れ物です -->
@@ -698,7 +703,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "9.9"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "10.0"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -3103,6 +3108,56 @@ function checkAnniversary() {
   showBanner("🎉 村の記念日 " + n + "日目！");
 }
 
+// ---------------------------------------------------------------------
+//  村の伝記（10.0）
+//  これまでの歩み（はじめた日・旅立ち・いちばん高い格・建てた数・博物館・親友・
+//  年表のはじめと最近）を1ページにまとめます。旅立ち10回＋王国に届くと、
+//  最後に「エピローグ」が読めます。10.0 記念の「金の村章」もここに飾られます。
+// ---------------------------------------------------------------------
+const EPILOGUE_JOURNEYS = 10;
+const EPILOGUE_RANK = 7; // 王国
+function epilogueReady() { return state.legacy.journeys >= EPILOGUE_JOURNEYS && (state.stats.bestRank || 0) >= EPILOGUE_RANK; }
+function updateBestRank() { if (state.rankIndex > (state.stats.bestRank || 0)) state.stats.bestRank = state.rankIndex; }
+// 10.0 記念の品（はじめて 10.0 以降で遊んだときに1回だけ）
+function giveV10Badge() {
+  if (state.stats.badge10) return;
+  state.stats.badge10 = Date.now();
+  addLog("📦 ver.10.0 記念「🎖 金の村章」が村に届いた。（記録タブの「村の伝記」に飾られています）");
+}
+function renderBio() {
+  const st = state.stats;
+  const d = new Date(firstPlayTime());
+  htmlOf("bioSum").value = "<b>📜 村の伝記</b>" + (epilogueReady() ? "（✨ エピローグが読めます）" : "");
+  if (!document.getElementById("bioBox").open) return;
+  const chron = state.chronicle || [];
+  const ymd = t => { const x = new Date(t); return (x.getMonth() + 1) + "/" + x.getDate(); };
+  const firsts = chron.slice(0, 3).map(c => `<div class="item-desc">・${ymd(c.t)} ${escapeHtml(c.text)}</div>`).join("");
+  const lasts = chron.length > 3 ? chron.slice(-3).map(c => `<div class="item-desc">・${ymd(c.t)} ${escapeHtml(c.text)}</div>`).join("") : "";
+  const rows = [
+    ["村をはじめた日", d.getFullYear() + "/" + (d.getMonth() + 1) + "/" + d.getDate() + "（" + playDayNumber() + "日目）"],
+    ["旅立った回数", state.legacy.journeys + "回"],
+    ["いちばん高い村の格", RANKS[st.bestRank || 0].name],
+    ["建てた建物（合計）", fmt(st.builds || 0)],
+    ["博物館の展示", museumCount() + " / " + museumTotal() + "点"],
+    ["親友", friendList().length + "人"],
+    ["実績", achievementCount() + " / " + ACHIEVEMENTS.length],
+    ["アルバム", (state.album || []).length + "ページ"],
+  ];
+  const epi = epilogueReady()
+    ? `<div class="news" style="margin-top:8px"><div class="news-head">✨ エピローグ</div>
+        <div class="news-item">森のはずれの小さな野営地は、${state.legacy.journeys}回の旅立ちをへて、いくつもの国を生みました。</div>
+        <div class="news-item">村人たちは今日も木を切り、石を運び、畑をたがやしています。${friendList().length ? "親友たちは、村長のことを「いちばんの友だち」と呼びます。" : ""}</div>
+        <div class="news-item">あなたが育てた村の物語は、これからもずっと続いていきます。……ありがとう、村長さん。</div></div>`
+    : `<div class="item-desc" style="margin-top:6px">🔒 エピローグ：旅立ち ${state.legacy.journeys} / ${EPILOGUE_JOURNEYS}回、いちばん高い格が「王国」以上（いま「${RANKS[st.bestRank || 0].name}」）で読めます</div>`;
+  htmlOf("bio").value =
+    (st.badge10 ? `<div class="shelf" style="margin-bottom:6px"><span class="shelf-item">🎖 金の村章（ver.10.0 記念）</span></div>` : "") +
+    `<div class="news-head">📜 「${escapeHtml(state.villageName || "ちいさな村")}」の伝記</div>` +
+    rows.map(([a, b]) => `<div class="stat-row"><span>${a}</span><b>${b}</b></div>`).join("") +
+    (firsts ? `<div style="margin-top:6px"><b>はじまりのころ</b></div>${firsts}` : "") +
+    (lasts ? `<div style="margin-top:6px"><b>最近のできごと</b></div>${lasts}` : "") + epi;
+}
+document.getElementById("bioBox").addEventListener("toggle", () => renderBio());
+
 function renderAlbum() {
   const pages = state.album;
   document.getElementById("albumBox").hidden = pages.length === 0;
@@ -5463,6 +5518,7 @@ function render() {
   renderMonument();
   renderStats();
   renderMuseum();
+  renderBio();
   renderExhibit();
   renderResearch();
   renderDots();
@@ -5781,6 +5837,8 @@ setInterval(() => {
   checkAchievements();
   checkFavor();
   checkAnniversary();
+  updateBestRank();
+  if (gameStarted) giveV10Badge();
   updateChatter();
   updateRequests();
   checkSeason();
