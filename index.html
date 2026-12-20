@@ -55,6 +55,7 @@
   .count { float: right; font-weight: bold; }
   /* ランダムイベントのボタン（金色でゆらゆら） */
   #daily button { margin: 6px 0 0; }
+  .goal { background: #fffbe9; border: 1px solid #e2b33c; border-radius: 10px; padding: 8px 10px; margin: 8px 0 6px; font-size: 13px; }
   #event button {
     margin: 6px 0 0; text-align: center; font-weight: bold;
     background: linear-gradient(90deg, #f6d36b, #e2b33c); color: #3b3226;
@@ -206,6 +207,8 @@
 
   <!-- ===== タブ1：建設 ===== -->
   <section class="tab" id="tab-build">
+    <!-- 今の目標 -->
+    <div id="goal"></div>
     <!-- タップで集めるボタン -->
     <div class="tap-row">
       <button id="tapWood">🪓 木を切る</button>
@@ -356,7 +359,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "3.2"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "3.3"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -2040,6 +2043,44 @@ document.getElementById("daily").addEventListener("click", e => {
   checkNewThings(); render(); save();
 });
 
+
+// =====================================================================
+//  今の目標
+//  上から順に、まだ達成していない最初の目標を「建設」タブの先頭に表示します。
+//  prog() は [今の数, 目標の数] を返します（進み具合のバーに使う）。
+// =====================================================================
+const GOALS = [
+  { text: "きこり小屋を建てる",                 prog: () => [state.built.lumber, 1] },
+  { text: "石切り場を建てる",                   prog: () => [state.built.quarry, 1] },
+  { text: "畑を建てる",                         prog: () => [state.built.farm, 1] },
+  { text: "家を建てて村人を増やす",             prog: () => [state.built.house, 1] },
+  { text: "👥村人タブで、村人を仕事に割り振る", prog: () => [villagersAssigned() > 0 ? 1 : 0, 1] },
+  { text: "きこり小屋を10建てる",               prog: () => [state.built.lumber, 10] },
+  { text: "👥村人タブで、遠征に送り出す",       prog: () => [(state.stats.expeditions || 0) + (state.expedition ? 1 : 0), 1] },
+  { text: "市場を建てて金貨を稼ぐ",             prog: () => [state.built.market, 1] },
+  { text: "👥村人タブで、依頼を1つ届ける",      prog: () => [state.stats.requests || 0, 1] },
+  { text: "建物を合わせて50にする",             prog: () => [totalBuilt(), 50] },
+  { text: "パン工房を建てる",                   prog: () => [state.built.bakery, 1] },
+  { text: "家を10軒にして図書館を建てる",       prog: () => [Math.min(state.built.house, 10) / 10 + state.built.library, 2] },
+  { text: "研究を1つ終える",                    prog: () => [Object.keys(state.research).length, 1] },
+  { text: "お城を建てる",                       prog: () => [state.built.castle, 1] },
+  { text: "記念碑の土台をつくる",               prog: () => [state.monument, 1] },
+  { text: "📜記録タブから、新天地へ旅立つ",     prog: () => [state.legacy.journeys, 1] },
+  { text: "伝承ポイントを50にする（旅立ちをくり返す）", prog: () => [state.legacy.points, 50] },
+  { text: "記念碑を完成させる",                 prog: () => [state.monument, 5] },
+  { text: "宝物を10種類すべて集める",           prog: () => [Object.keys(state.treasures).length, 10] },
+  { text: "伝承ポイントを200にする",            prog: () => [state.legacy.points, 200] },
+];
+function renderGoal() {
+  // 旅立ち後は、建物の目標（最初の方）は飛ばして、まだの目標から表示
+  const g = GOALS.find(x => { const [a, b] = x.prog(); return a < b; });
+  if (!g) { htmlOf("goal").value = '<div class="goal">🎯 すべての目標を達成！ あなたの村は伝説になりました</div>'; return; }
+  const [a, b] = g.prog();
+  const pct = Math.max(0, Math.min(100, Math.round(a / b * 100)));
+  htmlOf("goal").value = `<div class="goal">🎯 目標：${g.text}${b > 1 ? `（${fmt(Math.floor(a))} / ${fmt(b)}）` : ""}
+    <div class="bar"><div style="width:${pct}%"></div></div></div>`;
+}
+
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
   BUILDINGS.concat(UPGRADES).forEach(item => {
@@ -2289,6 +2330,7 @@ function render() {
   renderName();
   renderRequests();
   renderTrade();
+  renderGoal();
   renderGoods();
   renderMonument();
   renderStats();
