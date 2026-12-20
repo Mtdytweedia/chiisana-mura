@@ -592,7 +592,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "7.8"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "7.9"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -742,7 +742,8 @@ function newState() {
               greetSlot: -1,
               favor: null,       // 村人のおねがい（例：{ p: 3, kind: "res", key: "wood", amount: 200 }）
               favorAt: 0,        // 次のおねがいが出る時刻
-              bonds: {},         // 村人ごとのなかよし度（おねがいをかなえた回数）     // あいさつ済みの時間帯（30分ごとに新しい村人が話しかけてくる）
+              bonds: {},
+              friendGiftDay: "", // 親友から贈り物をもらった日         // 村人ごとのなかよし度（おねがいをかなえた回数）     // あいさつ済みの時間帯（30分ごとに新しい村人が話しかけてくる）
               monument: 0,
               daily: { last: "", streak: 0 },
               goods: { bread: 0, tools: 0, cloth: 0 },
@@ -885,6 +886,7 @@ function globalParts() {
     ["🎖 週の勲章（1つ +1%）",      1 + WEEKLY_MEDAL_BONUS * (state.stats.weeklyMedals || 0)],
     ["🐪 珍品（1つ +1%）",          1 + CURIO_BONUS * curioCount()],
     ["🎀 季節の飾り（1つ +1%）",    1 + DECOR_BONUS * decorCount()],
+    ["💞 親友（1人 +0.5%）",        1 + FRIEND_BONUS * Math.min(friendList().length, FRIEND_MAX)],
     ["🎆 祭りなど（時間限定）",     boostActive() ? state.boost.mult : 1],
   ];
 }
@@ -2117,7 +2119,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds, friendGiftDay: state.friendGiftDay,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2398,27 +2400,70 @@ function doFavor() {
   state.bonds[f.p] = bondOf(f.p) + 1;
   const name = personName(f.p);
   addLog("💝 " + name + "「ありがとう！」 お礼：" + lootText(gift, "・") + "（なかよし度 " + state.bonds[f.p] + "）");
+  if (state.bonds[f.p] === FRIEND_BOND) {
+    addLog("💞 " + name + "と親友になった！（生産 +" + FRIEND_BONUS * 100 + "%・毎日贈り物が届く）");
+    showBanner("💞 " + name + "と親友に！");
+  }
   state.favor = null;
   state.favorAt = Date.now() + FAVOR_MIN * 60000;
   sfx("coin"); vibrate([15, 20, 15]);
   const b = document.querySelector("#favor button");
   if (b) { const r = b.getBoundingClientRect(); floatText(r.left + r.width / 2, r.top, "💝 " + name); confetti(r.left + r.width / 2, r.top, 16, 90); }
 }
+// ---------------------------------------------------------------------
+//  なかよしの贈り物（7.9）
+//  なかよし度5の村人は「親友」。親友1人につき生産 +0.5%（10人まで）。
+//  さらに1日1回、親友のだれかが手作りの品と資源を届けてくれます。
+// ---------------------------------------------------------------------
+const FRIEND_BOND = 5;
+const FRIEND_BONUS = 0.005;
+const FRIEND_MAX = 10;
+const HANDMADE = ["手編みのマフラー", "木彫りの小鳥", "焼きたてのクッキー", "押し花のしおり", "手作りのジャム",
+  "ちいさな陶器の皿", "麦わらの帽子", "刺しゅうのハンカチ", "ドングリのこま", "石のペーパーウェイト", "ハーブのにおい袋", "竹の笛"];
+function friendList() {
+  return Object.keys(state.bonds || {}).filter(k => state.bonds[k] >= FRIEND_BOND).map(Number).sort((a, b) => a - b);
+}
+function friendGiftReady() { return friendList().length > 0 && state.friendGiftDay !== todayKey(); }
+function takeFriendGift() {
+  if (!friendGiftReady()) return;
+  state.friendGiftDay = todayKey();
+  const fl = friendList();
+  const who = fl[Math.floor(Math.random() * fl.length)];
+  const item = HANDMADE[Math.floor(Math.random() * HANDMADE.length)];
+  const rates = ratesPerSec();
+  const keys = RESOURCES.map(r => r.key).filter(k => rates[k] > 0);
+  const key = keys.length ? keys[Math.floor(Math.random() * keys.length)] : "wood";
+  const gift = { [key]: Math.max(100, Math.round(Math.max(rates[key] || 0, 0) * 600)) }; // 10分ぶん
+  for (const k in gift) { state.res[k] += gift[k]; earn(k, gift[k]); }
+  addLog("💞 親友の" + personName(who) + "から「" + item + "」をもらった！ そえて " + lootText(gift, "・"));
+  sfx("coin"); vibrate([15, 20, 15]);
+  const b = document.querySelector("#favor button[data-friend]");
+  if (b) { const r = b.getBoundingClientRect(); floatText(r.left + r.width / 2, r.top, "🎁 " + item); confetti(r.left + r.width / 2, r.top, 20, 100); }
+}
+function friendHtml() {
+  const fl = friendList();
+  if (!fl.length) return "";
+  const n = Math.min(fl.length, FRIEND_MAX);
+  return `<div class="item-desc" style="margin-top:6px">💞 親友 ${fl.length}人（生産 +${(n * FRIEND_BONUS * 100).toFixed(1)}%）</div>` +
+    (friendGiftReady() ? `<button data-friend="1" class="recommend">🎁 親友からの贈り物を受け取る（1日1回）</button>` : "");
+}
+
 function renderFavor() {
   const f = state.favor;
   if (!f) {
     const left = Math.max(0, ((state.favorAt || 0) - Date.now()) / 1000);
-    htmlOf("favor").value = `<div class="item-desc">🙏 村人のおねがい：${state.built.house ? (left > 0 ? "次のおねがいまで " + coarseTime(left) : "まもなく") : "家を建てると、村人がおねがいをするようになります"}</div>`;
+    htmlOf("favor").value = `<div class="item-desc">🙏 村人のおねがい：${state.built.house ? (left > 0 ? "次のおねがいまで " + coarseTime(left) : "まもなく") : "家を建てると、村人がおねがいをするようになります"}</div>` + friendHtml();
     return;
   }
   const ready = favorReady();
   htmlOf("favor").value = `
     <div>🙏 <b>${personName(f.p)}</b>${bondHearts(f.p)} のおねがい</div>
     <div class="item-desc">${favorText(f)}</div>
-    <button data-favor="1" class="${ready ? "recommend" : ""}" ${ready ? "" : "disabled"}>${ready ? (f.kind === "res" ? "💝 届ける" : "💝 建てたよ！と伝える") : "まだかなえられない"}</button>`;
+    <button data-favor="1" class="${ready ? "recommend" : ""}" ${ready ? "" : "disabled"}>${ready ? (f.kind === "res" ? "💝 届ける" : "💝 建てたよ！と伝える") : "まだかなえられない"}</button>` + friendHtml();
 }
 document.getElementById("favor").addEventListener("click", e => {
   if (e.target.closest("button[data-favor]")) { doFavor(); render(); }
+  if (e.target.closest("button[data-friend]")) { takeFriendGift(); render(); }
 });
 
 function renderPeople() {
@@ -3814,6 +3859,7 @@ function renderStats() {
     ["宝物", Object.keys(state.treasures).length + " / " + TREASURES.length],
     ["行事の記念品", souvenirCount() + " / " + HOLIDAYS.length + "（" + (Object.keys(state.souvenirs).map(k => HOLIDAYS.find(h => h.key === k).souvenir).join(" ") || "まだない") + "）"],
     ["実績", achievementCount() + " / " + ACHIEVEMENTS.length],
+    ["親友", friendList().length + "人" + (friendList().length ? "（" + friendList().map(personName).join("・") + "）" : "")],
     ["最も長い留守", timeText(st.longestAwaySec || 0)],
   ];
   RESOURCES.forEach(r => rows.push(["これまでに集めた" + r.name, fmt(st.earned[r.key] || 0)]));
@@ -4126,9 +4172,9 @@ function todoItems() {
   if (bh && !state.birthdays[birthdayKey(bh)]) items.push({ name: "🎂 誕生日", goto: "p-hero", ready: true, text: bh.name + "の誕生日！" });
   // 村のひとびと（あいさつ・おねがい）
   if (state.built.house >= 1) {
-    const fr = favorReady(), gr = state.greetSlot !== greetSlotNow();
-    items.push({ name: "👥 村のひとびと", goto: "greet", ready: fr || gr,
-      text: fr ? "おねがいをかなえられる" : gr ? "あいさつできる" : state.favor ? "おねがいを受付中" : "あいさつ済み" });
+    const fr = favorReady(), gr = state.greetSlot !== greetSlotNow(), fg = friendGiftReady();
+    items.push({ name: "👥 村のひとびと", goto: "greet", ready: fr || gr || fg,
+      text: fg ? "親友から贈り物" : fr ? "おねがいをかなえられる" : gr ? "あいさつできる" : state.favor ? "おねがいを受付中" : "あいさつ済み" });
   }
   if (Object.keys(state.heroes).length) {
     const w = talkWait();
