@@ -178,6 +178,9 @@
   <h2>村人の仕事</h2>
   <div id="jobs" class="legacy"></div>
 
+  <h2>遠征</h2>
+  <div id="expedition" class="legacy"></div>
+
   <h2>改良（1回だけ買える）</h2>
   <div id="upgrades"></div>
   <div id="upgradePreview"></div>
@@ -216,7 +219,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "2.0"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "2.1"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -320,7 +323,9 @@ function newState() {
               stats: { taps: 0, events: 0, earned: {}, runEarned: {}, longestAwaySec: 0 },
               achievements: {},   // 達成した実績（転生しても消えない）
               legacy: { points: 0, journeys: 0 },  // 伝承ポイントと旅立ちの回数（転生しても消えない）
-              jobs: {} };  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              jobs: {},
+              expedition: null,  // 出かけている遠征（例：{ key: "forest", end: 時刻 }）
+              treasures: {} };   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -403,6 +408,7 @@ function globalMult() {
   m *= Math.pow(1.25, state.built.cathedral); // 大聖堂1つにつき 1.25倍
   m *= achievementMult();                   // 実績1つにつき +2%
   m *= 1 + LEGACY_BONUS * state.legacy.points; // 伝承ポイント1につき +10%
+  m *= 1 + TREASURE_BONUS * Object.keys(state.treasures).length; // 宝物1つにつき +3%
   if (boostActive()) m *= state.boost.mult; // イベント「豊作の祭り」中
   return m;
 }
@@ -773,6 +779,9 @@ const ACHIEVEMENTS = [
   { key: "event5",    name: "幸運な村",       desc: "イベントを5回受け取る",    check: () => state.stats.events >= 5 },
   { key: "event50",   name: "お祭り好き",     desc: "イベントを50回受け取る",   check: () => state.stats.events >= 50 },
   { key: "away12",    name: "長旅からの帰還", desc: "12時間以上留守にして戻る", check: () => state.stats.longestAwaySec >= 12 * 3600 },
+  { key: "exp10",     name: "冒険の村",       desc: "遠征から10回帰ってくる",  check: () => (state.stats.expeditions || 0) >= 10 },
+  { key: "treasure5", name: "宝さがし",       desc: "宝物を5つ集める",          check: () => Object.keys(state.treasures).length >= 5 },
+  { key: "treasureAll", name: "伝説の収集家", desc: "宝物をすべて集める",       check: () => Object.keys(state.treasures).length >= TREASURES.length },
   { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
 ];
 
@@ -842,7 +851,7 @@ function journey() {
   const gain = pendingLegacy();
   // 残すものを取っておく
   const keep = {
-    stats: state.stats, achievements: state.achievements, log: state.log,
+    stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures,
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
   state = newState();
@@ -944,7 +953,8 @@ const JOBS = [
 ];
 function villagerTotal() { return 2 + 2 * state.built.house; }
 function villagersAssigned() { return JOBS.reduce((a, j) => a + (state.jobs[j.key] || 0), 0); }
-function villagersFree() { return villagerTotal() - villagersAssigned(); }
+function villagersAway() { return state.expedition ? state.expedition.people : 0; }
+function villagersFree() { return villagerTotal() - villagersAssigned() - villagersAway(); }
 function jobMult(key) {
   const j = JOBS.find(x => x.key === key);
   return j ? 1 + j.rate * (state.jobs[key] || 0) : 1;
@@ -958,7 +968,7 @@ function renderJobs() {
       <button data-job="${j.key}" data-d="1">＋</button>
     </div>`).join("");
   htmlOf("jobs").value = `
-    <div>村人 ${villagerTotal()}人（のんびり中 ${villagersFree()}人）</div>
+    <div>村人 ${villagerTotal()}人（のんびり中 ${villagersFree()}人${villagersAway() ? "・遠征中 " + villagersAway() + "人" : ""}）</div>
     ${rows}
     <div class="job-tools">
       <button data-jobtool="auto">季節に合わせておまかせ</button>
@@ -968,7 +978,7 @@ function renderJobs() {
 
 // 季節に合わせておまかせ：今いちばん伸ばしたい資源に多めに割り振る
 function autoAssignJobs() {
-  const total = villagerTotal();
+  const total = villagerTotal() - villagersAway();
   const rates = ratesPerSec();
   // 今の生産量 × 価値 の大きい資源ほど、割り振る効果が大きい
   const weights = JOBS.map(j => Math.max(rates[j.key], 0) * VALUE_WEIGHT[j.key] * j.rate);
@@ -999,6 +1009,111 @@ document.getElementById("jobs").addEventListener("click", e => {
   }
   pop(b);
   render(); save();
+});
+
+
+// =====================================================================
+//  遠征
+//  のんびり中の村人を送り出すと、決まった時間（現実の時間）のあとに戻ってきて
+//  戦利品（資源）を持ち帰ります。たまに「宝物」を見つけることも。
+//  宝物は1つにつき全体の生産 +3%。転生しても消えません。
+//  ゲームを閉じていても時間は進むので、寝る前や出かける前に送り出すのがおすすめ。
+// =====================================================================
+const TREASURE_BONUS = 0.03;
+const EXPEDITIONS = [
+  { key: "forest",   name: "🌲 近くの森へ",   hours: 0.5, people: 2, lootHours: 1,  chance: 0.08,
+    can: () => true,                   lock: "" },
+  { key: "mountain", name: "⛰ 北の山へ",     hours: 2,   people: 4, lootHours: 5,  chance: 0.2,
+    can: () => state.built.house >= 5, lock: "家を5軒建てると行ける" },
+  { key: "sea",      name: "🌊 海の向こうへ", hours: 8,   people: 8, lootHours: 24, chance: 0.5,
+    can: () => state.built.port >= 1,  lock: "港を建てると行ける" },
+];
+const TREASURES = [
+  { key: "acorn",   name: "🌰 金色のどんぐり" },
+  { key: "feather", name: "🪶 虹色の羽根" },
+  { key: "map",     name: "🗺 古い地図" },
+  { key: "bell",    name: "🔔 澄んだ音の鈴" },
+  { key: "crystal", name: "💎 山の水晶" },
+  { key: "shell",   name: "🐚 歌う貝がら" },
+  { key: "compass", name: "🧭 迷わない方位磁石" },
+  { key: "seed",    name: "🌱 千年樹の種" },
+  { key: "crown",   name: "👑 忘れられた王冠" },
+  { key: "star",    name: "⭐ 星のかけら" },
+];
+
+// 今の生産の hours 時間ぶんの資源（生産が少ない資源もそれなりにもらえるよう最低量あり）
+function lootFor(hours) {
+  const rates = ratesPerSec();
+  const loot = {};
+  RESOURCES.forEach(r => {
+    const v = Math.max(rates[r.key], 0) * hours * 3600;
+    if (v > 0) loot[r.key] = v;
+  });
+  if (!loot.wood) loot.wood = tapAmount() * 50;
+  return loot;
+}
+
+function startExpedition(key) {
+  const ex = EXPEDITIONS.find(x => x.key === key);
+  if (state.expedition || !ex.can() || villagersFree() < ex.people) return;
+  state.expedition = { key, people: ex.people, end: Date.now() + ex.hours * 3600 * 1000 / SPEED };
+  addLog("🎒 村人 " + ex.people + "人が「" + ex.name.replace("へ", "") + "」へ出発した。");
+}
+
+function claimExpedition() {
+  const e = state.expedition;
+  if (!e || Date.now() < e.end) return;
+  const ex = EXPEDITIONS.find(x => x.key === e.key);
+  const loot = lootFor(ex.lootHours);
+  for (const k in loot) { state.res[k] += loot[k]; earn(k, loot[k]); }
+  let msg = "🎒 遠征隊が帰ってきた！ " + Object.keys(loot).map(k =>
+    RESOURCES.find(r => r.key === k).name + " +" + fmt(loot[k])).join("、");
+  // 宝物の抽選（まだ持っていないものから）
+  const notYet = TREASURES.filter(t => !state.treasures[t.key]);
+  if (notYet.length && Math.random() < ex.chance) {
+    const t = notYet[Math.floor(Math.random() * notYet.length)];
+    state.treasures[t.key] = true;
+    msg += "　さらに宝物「" + t.name + "」を見つけた！（生産 +3%）";
+    showBanner("宝物 " + t.name);
+  }
+  state.stats.expeditions = (state.stats.expeditions || 0) + 1;
+  state.expedition = null;
+  addLog(msg);
+  flash(); vibrate([30, 40, 60]);
+}
+
+function renderExpedition() {
+  const e = state.expedition;
+  let html = "";
+  if (e) {
+    const ex = EXPEDITIONS.find(x => x.key === e.key);
+    const left = (e.end - Date.now()) / 1000;
+    html = left > 0
+      ? `<div>${ex.name.replace("へ", "")}に遠征中（${e.people}人）　帰りまで あと ${timeText(left)}</div>
+         <div class="bar"><div style="width:${Math.round(100 - left / (ex.hours * 36 / SPEED))}%"></div></div>`
+      : `<button data-exp="claim" class="journey">🎒 遠征隊が帰ってきた！ 戦利品を受け取る</button>`;
+  } else {
+    html = EXPEDITIONS.map(ex => {
+      const ok = ex.can() && villagersFree() >= ex.people;
+      const note = !ex.can() ? ex.lock : villagersFree() < ex.people ? "のんびり中の村人が足りない" : "";
+      return `<button data-exp="${ex.key}" ${ok ? "" : "disabled"}>
+        <div class="item-title">${ex.name}</div>
+        <div class="item-desc">${ex.hours >= 1 ? ex.hours + "時間" : ex.hours * 60 + "分"}・村人${ex.people}人　戦利品：生産の約${ex.lootHours}時間ぶん　宝物 ${Math.round(ex.chance * 100)}%</div>
+        ${note ? `<div class="item-wait">${note}</div>` : ""}
+      </button>`;
+    }).join("");
+  }
+  const got = TREASURES.filter(t => state.treasures[t.key]);
+  html += `<div class="ach">宝物 ${got.length} / ${TREASURES.length}（生産 +${got.length * 3}%）：${got.map(t => t.name).join(" ") || "まだない"}</div>`;
+  htmlOf("expedition").value = html;
+}
+
+document.getElementById("expedition").addEventListener("click", e => {
+  const b = e.target.closest("button[data-exp]");
+  if (!b) return;
+  if (b.dataset.exp === "claim") claimExpedition();
+  else startExpedition(b.dataset.exp);
+  checkNewThings(); render(); save();
 });
 
 // 初めて見えるようになった建物・改良を知らせる
@@ -1236,6 +1351,7 @@ function render() {
   htmlOf("upgradePreview").value = previewHtml(UPGRADES, 2);
 
   renderJobs();
+  renderExpedition();
   renderAchievements();
   renderLegacy();
 
@@ -1355,6 +1471,8 @@ function load() {
     Object.assign(s.achievements, saved.achievements);
     if (saved.legacy) Object.assign(s.legacy, saved.legacy);
     Object.assign(s.jobs, saved.jobs);
+    s.expedition = saved.expedition || null;
+    Object.assign(s.treasures, saved.treasures);
     state = s;
     return true;
   } catch (err) {
