@@ -242,6 +242,12 @@
     <div id="buildings"></div>
     <div id="buildingPreview"></div>
 
+    <h2>組み合わせボーナス</h2>
+    <details class="legacy" id="synBox">
+      <summary><b>🔗 建物をそろえて発動</b></summary>
+      <div id="synergies"></div>
+    </details>
+
     <h2>特産品</h2>
     <div id="goods" class="legacy"></div>
 
@@ -396,7 +402,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "4.0"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "4.1"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -539,7 +545,8 @@ function newState() {
               holidayGifts: {},
               codex: {},
               heroes: {},
-              omikujiAt: 0, lastOmikuji: "" }; // おみくじを最後に引いた時刻と結果       // 仲間たち（例：{ hana: { exp: 12 } }、転生しても残る）        // 図鑑（転生しても残る） // 受け取った行事のおくりもの（例："2026-xmas"） // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              omikujiAt: 0, lastOmikuji: "",
+              synergies: {} };    // 一度発動した組み合わせボーナス（お知らせ用、転生でリセット） // おみくじを最後に引いた時刻と結果       // 仲間たち（例：{ hana: { exp: 12 } }、転生しても残る）        // 図鑑（転生しても残る） // 受け取った行事のおくりもの（例："2026-xmas"） // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -924,6 +931,49 @@ function claimHolidayGift() {
   vibrate([30, 40, 60]);
 }
 
+
+// =====================================================================
+//  組み合わせボーナス（シナジー）
+//  決まった建物を決まった数だけそろえると、ボーナスが発動します。
+//  need: { 建物のキー: 必要な数 }、mult: { 資源: 倍率 }（all は全体）
+// =====================================================================
+const SYNERGIES = [
+  { key: "woodcraft", name: "🪵 木工の里",   need: { lumber: 25, sawmill: 10 },           mult: { wood: 1.5 },      text: "木 ×1.5" },
+  { key: "stonetown", name: "🪨 石の町",     need: { quarry: 25, mine: 10 },              mult: { stone: 1.5 },     text: "石 ×1.5" },
+  { key: "table",     name: "🍞 豊かな食卓", need: { farm: 25, bakery: 5 },               mult: { food: 1.5 },      text: "食料 ×1.5" },
+  { key: "tradecity", name: "⚓ 交易都市",   need: { market: 20, port: 10 },              mult: { gold: 1.5 },      text: "金貨 ×1.5" },
+  { key: "academy",   name: "📚 学術都市",   need: { library: 15, house: 40 },            mult: { knowledge: 1.5 }, text: "知識 ×1.5" },
+  { key: "artisans",  name: "🔨 職人の町",   need: { smithy: 5, weaver: 5, guild: 5 },    mult: { all: 1.2 },       text: "すべて ×1.2" },
+  { key: "royal",     name: "👑 王の都",     need: { castle: 2, cathedral: 2 },           mult: { all: 1.3 },       text: "すべて ×1.3" },
+];
+function synergyActive(sy) { return Object.keys(sy.need).every(k => state.built[k] >= sy.need[k]); }
+function synergyMult(key) {
+  let m = 1;
+  SYNERGIES.forEach(sy => { if (synergyActive(sy)) m *= (sy.mult[key] ?? 1) * (sy.mult.all ?? 1); });
+  return m;
+}
+// 新しく発動したらお知らせ（state.synergies に「一度発動した」を記録）
+function checkSynergies() {
+  SYNERGIES.forEach(sy => {
+    if (synergyActive(sy) && !state.synergies[sy.key]) {
+      state.synergies[sy.key] = true;
+      addLog("🔗 組み合わせボーナス「" + sy.name + "」が発動！（" + sy.text + "）");
+      if (gameStarted) showBanner("🔗 " + sy.name + " 発動！");
+    }
+  });
+}
+function renderSynergies() {
+  htmlOf("synergies").value = SYNERGIES.map(sy => {
+    const on = synergyActive(sy);
+    const parts = Object.keys(sy.need).map(k => {
+      const b = BUILDINGS.find(x => x.key === k);
+      const have = state.built[k];
+      return `${b.name} ${Math.min(have, sy.need[k])}/${sy.need[k]}`;
+    }).join("・");
+    return `<div class="ach ${on ? "done" : ""}">${on ? "✅" : "⬜"} <b>${sy.name}</b>（${sy.text}）<br>　${parts}</div>`;
+  }).join("") + '<div class="ach">決まった建物をそろえると発動。旅立つと建物と一緒にリセットされます</div>';
+}
+
 // 1秒あたりの資源の増え方をまとめて計算
 function ratesPerSec() {
   const rates = {};
@@ -935,7 +985,7 @@ function ratesPerSec() {
     for (const k in b.produce) {
       const amount = b.produce[k] * n;
       // 増える量には倍率をかけ、減る量（市場の食料消費）にはかけない
-      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g * seasonMult(k) * jobMult(k) * landMult(k) * weatherMult(k) * holidayMult(k) * heroMult(k) : amount;
+      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g * seasonMult(k) * jobMult(k) * landMult(k) * weatherMult(k) * holidayMult(k) * heroMult(k) * synergyMult(k) : amount;
     }
   });
   return rates;
@@ -968,7 +1018,7 @@ function advance(sec) {
       // 市場の分だけ差し引いて計算し直す
       const mk = BUILDINGS.find(b => b.key === "market");
       const full = (mk.produce[k] || 0) * state.built.market *
-        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() * seasonMult(k) * jobMult(k) * landMult(k) * weatherMult(k) * holidayMult(k) * heroMult(k) : 1);
+        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() * seasonMult(k) * jobMult(k) * landMult(k) * weatherMult(k) * holidayMult(k) * heroMult(k) * synergyMult(k) : 1);
       r = r - full + full * marketRatio;
     }
     const before = state.res[k];
@@ -1302,6 +1352,7 @@ const ACHIEVEMENTS = [
   { key: "hero5",     name: "にぎやかな仲間", desc: "仲間が5人そろう",          check: () => Object.keys(state.heroes).length >= 5 },
   { key: "herolv10",  name: "伝説の仲間",     desc: "仲間のだれかがレベル10になる", check: () => HEROES.some(h => heroLevel(h.key) >= 10) },
   { key: "daikichi3", name: "強運の持ち主",   desc: "おみくじで大吉を3回引く",   check: () => (state.stats.daikichi || 0) >= 3 },
+  { key: "synergy3",  name: "まちづくりの妙", desc: "組み合わせボーナスを3つ同時に発動させる", check: () => SYNERGIES.filter(synergyActive).length >= 3 },
   { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
 ];
 
@@ -2727,6 +2778,7 @@ function render() {
   renderRequests();
   renderTrade();
   renderGoal();
+  renderSynergies();
   renderAutoBackups();
   renderOmikuji();
   renderHeroes();
@@ -2873,6 +2925,7 @@ function load() {
     Object.assign(s.heroes, saved.heroes);
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
+    Object.assign(s.synergies, saved.synergies);
     s.nextRequestAt = saved.nextRequestAt || 0;
     // 万が一、数字が壊れていた（NaN や 無限大、保存で null になったもの）ら 0 に直す
     const fix = obj => { for (const k in obj) if (typeof obj[k] !== "number" || !isFinite(obj[k])) obj[k] = 0; };
@@ -2944,6 +2997,7 @@ setInterval(() => {
   checkHoliday();
   updateCodex();
   checkHeroes();
+  checkSynergies();
   checkNewThings();
   render();
 }, 200);
