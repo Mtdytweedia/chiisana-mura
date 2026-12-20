@@ -55,6 +55,7 @@
   }
   @keyframes wobble { 0%,100% { transform: scale(1); } 50% { transform: scale(1.03); } }
   .event-sub { display: block; font-size: 11px; font-weight: normal; }
+  .season { font-size: 12px; color: #6b8e4e; }
   .boost { color: #c98a00; font-weight: bold; }
   .buy-mode { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px; }
   .buy-mode button { text-align: center; padding: 6px; font-size: 13px; background: #e8e0cf; margin: 0; }
@@ -209,7 +210,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "1.8"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "1.9"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -420,6 +421,51 @@ function tapAmount() {
   return m * globalMult();
 }
 
+// =====================================================================
+//  季節
+//  スマホの時計に合わせて、1日で1年がめぐります（6時間ごとに季節が変わる）。
+//    6〜12時 春 / 12〜18時 夏 / 18〜24時 秋 / 0〜6時 冬
+//  季節ごとに、増えやすい資源が変わります。
+// =====================================================================
+const SEASONS = [
+  { key: "spring", name: "🌸 春", start: 6,  mult: { food: 1.5 },                       text: "食料 ×1.5",
+    story: "雪がとけ、畑に新しい芽が出てきた。" },
+  { key: "summer", name: "☀️ 夏", start: 12, mult: { wood: 1.5 },                       text: "木 ×1.5",
+    story: "木々が青々と茂り、きこりたちが張り切っている。" },
+  { key: "autumn", name: "🍁 秋", start: 18, mult: { food: 2, gold: 1.2 },              text: "食料 ×2・金貨 ×1.2",
+    story: "実りの秋。市場は収穫物でにぎわっている。" },
+  { key: "winter", name: "❄️ 冬", start: 0,  mult: { food: 0.5, stone: 1.5, gold: 1.3 }, text: "食料 ×0.5・石 ×1.5・金貨 ×1.3",
+    story: "雪が降り積もる。畑は休み、人々は鉱山で働いている。" },
+];
+// 留守中の計算では「その時刻」の季節を使うため、時刻を差しかえられるようにしておく
+let simTime = null;
+function nowTime() { return simTime ?? Date.now(); }
+
+// ある時刻の季節
+function seasonAt(t) {
+  const h = new Date(t).getHours();
+  return SEASONS.find(se => h >= se.start && h < se.start + 6);
+}
+function currentSeason() { return seasonAt(nowTime()); }
+// 次の季節まで、あと何秒か
+function secToNextSeason() {
+  const d = new Date(nowTime());
+  const h = d.getHours();
+  const next = new Date(d); next.setHours(h - (h % 6) + 6, 0, 0, 0);
+  return (next - d) / 1000;
+}
+function seasonMult(key) { return currentSeason().mult[key] ?? 1; }
+
+let lastSeasonKey = null;
+function checkSeason() {
+  const se = currentSeason();
+  if (lastSeasonKey && se.key !== lastSeasonKey) {
+    addLog("🍃 季節が " + se.name + " になった。" + se.story + "（" + se.text + "）");
+    if (gameStarted) floatText(window.innerWidth / 2, window.innerHeight * 0.3, se.name);
+  }
+  lastSeasonKey = se.key;
+}
+
 // 1秒あたりの資源の増え方をまとめて計算
 function ratesPerSec() {
   const rates = {};
@@ -431,7 +477,7 @@ function ratesPerSec() {
     for (const k in b.produce) {
       const amount = b.produce[k] * n;
       // 増える量には倍率をかけ、減る量（市場の食料消費）にはかけない
-      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g : amount;
+      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g * seasonMult(k) : amount;
     }
   });
   return rates;
@@ -463,7 +509,7 @@ function advance(sec) {
       // 市場の分だけ差し引いて計算し直す
       const mk = BUILDINGS.find(b => b.key === "market");
       const full = (mk.produce[k] || 0) * state.built.market *
-        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() : 1);
+        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() * seasonMult(k) : 1);
       r = r - full + full * marketRatio;
     }
     const before = state.res[k];
@@ -1038,6 +1084,7 @@ function render() {
 
   document.getElementById("rank").innerHTML =
     "村の格：" + RANKS[state.rankIndex].name + "（建物 " + total + "）" +
+    `<br><span class="season">${currentSeason().name}（${currentSeason().text}）次の季節まで ${timeText(secToNextSeason())}</span>` +
     (boostActive() ? `　<span class="boost">🎆 祭り ×${state.boost.mult} 残り${Math.ceil((state.boost.until - Date.now()) / 1000)}秒</span>` : "");
   renderEvent();
 
@@ -1227,7 +1274,14 @@ function applyOffline() {
   if (sec < 10) return; // 10秒未満なら何もしない
   state.stats.longestAwaySec = Math.max(state.stats.longestAwaySec, sec);
   const before = { ...state.res };
-  advance(sec);
+  // 季節が途中で変わるので、10分ずつ区切って「その時刻の季節」で計算する
+  const CHUNK = 600;
+  const startTime = Date.now() - sec * 1000 / SPEED;
+  for (let done = 0; done < sec; done += CHUNK) {
+    simTime = startTime + done * 1000 / SPEED;
+    advance(Math.min(CHUNK, sec - done));
+  }
+  simTime = null;
   const gained = RESOURCES
     .map(r => ({ r, d: state.res[r.key] - before[r.key] }))
     .filter(x => x.d >= 1)
@@ -1264,6 +1318,7 @@ setInterval(() => {
   updateEvents();
   checkAchievements();
   updateChatter();
+  checkSeason();
   checkNewThings();
   render();
 }, 200);
