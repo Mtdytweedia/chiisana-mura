@@ -211,6 +211,7 @@
   .diary-page { border-bottom: 1px dashed #d8cfbd; padding: 6px 0; font-size: 14px; line-height: 1.5; }
   .diary-date { font-weight: bold; color: #5a4630; }
   .diary-note { font-size: 12px; color: #6b5a40; }
+  .ranch-view { font-size: 22px; letter-spacing: 2px; background: #e9f3d8; border-radius: 8px; padding: 4px 6px; margin-bottom: 4px; word-break: break-all; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
   /* 説明をかくす（設定「カードを小さく」） */
@@ -306,6 +307,9 @@
 
     <h2>村人の仕事</h2>
     <div id="jobs" class="legacy"></div>
+
+    <h2>🐾 牧場</h2>
+    <div id="ranch" class="legacy"></div>
 
     <h2>おみくじ</h2>
     <div id="omikuji" class="legacy"></div>
@@ -450,7 +454,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "5.0"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "5.1"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -601,6 +605,7 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              animals: {},        // 牧場の動物（例：{ hen: 3 }、転生でリセット）
               autoBuy: false,     // 村長におまかせ（ON/OFF）
               diary: null,        // 村の日記（転生しても残る）
               caravan: null,      // 今来ているキャラバン（転生でリセット）
@@ -719,6 +724,60 @@ function globalMult() {
 
 // ある建物にかかる改良の倍率
 // ---------------------------------------------------------------------
+//  牧場の動物たち（畑を20建てると登場、旅立ちでリセット）
+//  食料と金貨で動物を飼うと、特産品を作ったり畑を手伝ったりしてくれます。
+//    goods: 1秒に作る特産品の量（1匹あたり）  farm: 畑の生産アップ（1匹あたり）
+// ---------------------------------------------------------------------
+const COW_BONUS = 0.05;
+const ANIMALS = [
+  { key: "hen",   name: "🐔 にわとり", cost: { food: 500,   gold: 50 },   growth: 1.4, goods: { bread: 0.05 }, text: "卵でパンが作られる（🍞 +0.05/秒）" },
+  { key: "sheep", name: "🐑 ひつじ",   cost: { food: 2000,  gold: 300 },  growth: 1.4, goods: { cloth: 0.03 }, text: "羊毛で布が作られる（🧵 +0.03/秒）" },
+  { key: "cow",   name: "🐄 うし",     cost: { food: 10000, gold: 2000 }, growth: 1.4, goods: {},              text: "畑を耕す（畑の生産 +5%）" },
+];
+const ANIMAL_TALK = ["コケッ", "メェ〜", "モ〜", "（しっぽをふっている）", "（ひなたぼっこ中）", "（もぐもぐ）"];
+function ranchUnlocked() { return state.built.farm >= 20; }
+function animalCost(a) {
+  const cost = {};
+  for (const k in a.cost) cost[k] = Math.ceil(a.cost[k] * Math.pow(a.growth, state.animals[a.key] || 0));
+  return cost;
+}
+function runAnimals(sec) {
+  ANIMALS.forEach(a => {
+    const n = state.animals[a.key] || 0;
+    for (const g in a.goods) state.goods[g] += a.goods[g] * n * sec;
+  });
+}
+function buyAnimal(key) {
+  const a = ANIMALS.find(x => x.key === key);
+  const cost = animalCost(a);
+  if (!a || !canAfford(cost)) return;
+  pay(cost);
+  state.animals[key] = (state.animals[key] || 0) + 1;
+  if (state.animals[key] === 1) addLog("🐾 牧場に、はじめての" + a.name + "がやってきた！");
+  sfx("build"); vibrate(20);
+}
+function renderRanch() {
+  if (!ranchUnlocked()) { htmlOf("ranch").value = '<div class="item-desc">🔒 畑を20建てると、牧場で動物を飼えるようになります</div>'; return; }
+  const total = ANIMALS.reduce((a, x) => a + (state.animals[x.key] || 0), 0);
+  // 牧場の様子（動物の絵文字をならべる。多すぎるときは12匹まで）
+  const pics = ANIMALS.flatMap(a => Array(Math.min(state.animals[a.key] || 0, 12)).fill(a.name.split(" ")[0])).join("");
+  htmlOf("ranch").value = (pics ? `<div class="ranch-view">${pics}</div>` : "") +
+    ANIMALS.map(a => {
+      const cost = animalCost(a), n = state.animals[a.key] || 0;
+      return `<div class="request"><div><b>${a.name}</b> ×${n}　<span class="item-desc">${a.text}</span></div>
+        <div class="item-cost">${costText(cost)}</div>
+        <div class="job-tools"><button data-animal="${a.key}" ${canAfford(cost) ? "" : "disabled"}>飼う</button></div></div>`;
+    }).join("") +
+    `<div class="item-desc">動物 ${total}匹。うしの効果：畑の生産 ×${(1 + COW_BONUS * (state.animals.cow || 0)).toFixed(2)}</div>`;
+}
+document.getElementById("ranch").addEventListener("click", e => {
+  const b = e.target.closest("button[data-animal]");
+  if (!b) return;
+  buyAnimal(b.dataset.animal);
+  render(); save();
+});
+
+// ---------------------------------------------------------------------
 //  名物（★）：同じ建物を 10・25・50・100・200 建てるごとに★が1つ増え、
 //  その建物の生産が ×1.15 ずつになる（★5つで約 ×2）。生産のある建物だけ。
 // ---------------------------------------------------------------------
@@ -730,6 +789,7 @@ function nextStar(key) { return STAR_STEPS.find(n => state.built[key] < n); } //
 
 function buildingMult(key) {
   let m = Math.pow(STAR_MULT, starCount(key)); // 名物の★
+  if (key === "farm") m *= 1 + COW_BONUS * (state.animals.cow || 0); // 牛が畑を耕す
   if (key === "farm" && hasResearch("rotation2")) m *= 2;     // 研究「輪作の知恵」
   if (key === "market" && hasResearch("alchemy")) m *= 2;     // 研究「錬金術」
   if (key === "library" && hasResearch("printing")) m *= 3;   // 研究「印刷術」
@@ -1099,6 +1159,7 @@ function advance(sec) {
     earn(k, state.res[k] - before);
   }
   runWorkshops(sec);
+  runAnimals(sec);
 }
 
 // 稼いだ量を統計に記録する（増えたときだけ）
@@ -1429,6 +1490,7 @@ const ACHIEVEMENTS = [
   { key: "weekly1",   name: "がんばり屋の村", desc: "週の勲章を手に入れる",     check: () => (state.stats.weeklyMedals || 0) >= 1 },
   { key: "seasons4",  name: "四季の友",       desc: "春・夏・秋・冬の季節の依頼をすべて届ける", check: () => Object.keys(state.stats.seasonKinds || {}).length >= 4 },
   { key: "curio6",    name: "目利きの村",     desc: "珍品を6つ集める",          check: () => curioCount() >= 6 },
+  { key: "ranch10",   name: "にぎやかな牧場", desc: "動物を合わせて10匹飼う",   check: () => Object.values(state.animals).reduce((a, b) => a + b, 0) >= 10 },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -2075,6 +2137,12 @@ function makeNews(news, startTime) {
     const d = (state.goods[g.key] || 0) - (news.goodsBefore[g.key] || 0);
     if (d >= 1) items.push({ score: 20, text: g.name + "が " + fmt(d) + " できあがった" });
   });
+  // 牧場の動物
+  const animalKinds = ANIMALS.filter(a => state.animals[a.key] > 0);
+  if (animalKinds.length) {
+    const a = animalKinds[Math.floor(Math.random() * animalKinds.length)];
+    items.push({ score: 12, text: "🐾 牧場の" + a.name.split(" ")[1] + "「" + ANIMAL_TALK[Math.floor(Math.random() * ANIMAL_TALK.length)] + "」" });
+  }
   // 村長の自動建設
   if (news.autoBuilt) items.push({ score: 50, text: "🤖 村長が留守中に建物を " + news.autoBuilt + " 建てておいた" });
   // 依頼掲示板
@@ -3317,6 +3385,7 @@ function render() {
   renderLegacy();
   renderWeekly();
   renderCaravan();
+  renderRanch();
   renderAutoBuy();
   renderDiary();
 
@@ -3459,6 +3528,7 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    Object.assign(s.animals, saved.animals);
     s.autoBuy = !!saved.autoBuy;
     s.diary = saved.diary || null;
     s.caravan = saved.caravan || null;
