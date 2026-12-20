@@ -250,6 +250,7 @@
   .guide details > summary { cursor: pointer; padding: 4px 0; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
+  .person-row { padding: 4px 0; border-bottom: 1px dashed #e3d9c6; font-size: 13px; }
   .jump button.jump-rec { background: #fbe9b0; box-shadow: 0 0 0 1px #e2b33c inset; }
   /* 説明をかくす（設定「カードを小さく」） */
   body.compact #buildings .item-desc, body.compact #upgrades .item-desc { display: none; }
@@ -400,6 +401,12 @@
 
     <h2 id="p-jobs">村人の仕事</h2>
     <div id="jobs" class="legacy"></div>
+    <!-- 村人ひとりひとりの名前とひとこと（開いたままにできるよう、毎秒書きかわる欄とは分ける） -->
+    <div id="greet" class="legacy"></div>
+    <details id="peopleBox" class="legacy fishbook">
+      <summary id="peopleSum">👥 村のひとびと</summary>
+      <div id="peopleList"></div>
+    </details>
 
     <h2 id="p-ranch">🐾 牧場</h2>
     <div id="ranch" class="legacy"></div>
@@ -581,7 +588,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "7.5"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "7.6"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -727,6 +734,8 @@ function newState() {
               research: {},
               land: "plains",       // 今の村がある土地の種類
               villageName: "",
+              peopleSeed: 0,     // 村人の名前を決める種（0ならはじめて見たときに決める）
+              greetSlot: -1,     // あいさつ済みの時間帯（30分ごとに新しい村人が話しかけてくる）
               monument: 0,
               daily: { last: "", streak: 0 },
               goods: { bread: 0, tools: 0, cloth: 0 },
@@ -2101,7 +2110,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2239,6 +2248,103 @@ function renderJobs() {
       <button data-jobtool="clear">全員休む</button>
     </div>`;
 }
+
+// ---------------------------------------------------------------------
+//  村のひとびと（7.6）
+//  仲間以外の村人にも、名前とひとことがあります。
+//  名前は「村の種(peopleSeed)」と「何人目か」から毎回同じものが決まるので、
+//  セーブに名前の一覧を残さなくてよい（データが軽い）。
+//  ひとことは今の仕事と季節で変わり、1時間ごとに入れかわります。
+// ---------------------------------------------------------------------
+const PEOPLE_NAMES = ["タロウ", "ウメ", "サブ", "トメ", "ケンタ", "ナツ", "ヨシ", "モモ", "ダイ", "サキ",
+  "テツ", "ユキ", "ハル", "キク", "ソウ", "アヤ", "マツ", "チヨ", "ゲン", "スズ", "コウ", "フミ", "ロク", "カエデ",
+  "トキ", "シン", "ノリ", "ヒナ", "ブン", "ミツ", "ヤス", "サヨ", "リュウ", "イネ", "カイ", "ツル", "ノブ", "アキ",
+  "タケ", "ミオ", "ゼン", "コト", "ヘイ", "ナギ", "ショウ", "ルリ", "ガク", "エマ"];
+const PEOPLE_TITLES = ["", "", "", "のっぽの", "ちびの", "はたらき者の", "のんびり屋の", "早起きの", "歌好きの", "力持ちの", "物知りの", "くいしんぼうの"];
+const PEOPLE_LINES = {
+  wood: ["今日もいい木が切れたよ。", "森の音を聞くと落ちつくんだ。", "オノの手入れは毎朝欠かさない。", "切ったぶん、苗も植えておいたよ。"],
+  stone: ["この石、きれいな筋が入ってる！", "腕がパンパンだけど、いい気分。", "石の声が聞こえる…気がする。", "崩れないように、慎重にね。"],
+  food: ["{season}の畑は手がかかるねえ。", "とれたての野菜、食べてみる？", "雨が降るとほっとするよ。", "土をさわってると元気が出る。"],
+  gold: ["今日はいい取引ができたよ。", "金貨の音って、なんだかいいよね。", "となり村から、おもしろい品が来てたよ。", "値切るのも商売のうちさ。"],
+  knowledge: ["本を読んでいたら朝になってた。", "星の動きを調べているんだ。", "この村の昔のこと、知りたいな。", "{rank}の歴史、書きとめておくよ。"],
+  free: ["ちょっとひと休み〜。", "仕事、なにかあるかな？", "{season}の風が気持ちいいね。", "家が増えてにぎやかになったね。", "村長さん、いつもありがとう。"],
+  away: ["（遠征に出かけている）", "（遠い地を旅している）"],
+};
+function peopleSeed() {
+  if (!state.peopleSeed) state.peopleSeed = 1 + Math.floor(Math.random() * 1e9);
+  return state.peopleSeed;
+}
+// i 人目の村人の名前（例：「早起きのウメ」）
+function personName(i) {
+  const seed = peopleSeed();
+  const base = PEOPLE_NAMES[Math.floor(hash01(seed + i * 7919) * PEOPLE_NAMES.length)];
+  // 同じ名前の人がいても区別できるよう、二つ名もつける
+  const title = PEOPLE_TITLES[Math.floor(hash01(seed * 3 + i * 104729) * PEOPLE_TITLES.length)];
+  return title + base;
+}
+// i 人目の村人が、今どの仕事をしているか（仕事の欄の割り振り順に、前から数える）
+function personJob(i) {
+  let n = 0;
+  for (const j of JOBS) { n += state.jobs[j.key] || 0; if (i < n) return j.key; }
+  if (i >= villagerTotal() - villagersAway()) return "away";
+  return "free";
+}
+function personJobName(job) {
+  if (job === "free") return "🍵 のんびり";
+  if (job === "away") return "🎒 遠征中";
+  return JOBS.find(j => j.key === job).name;
+}
+// i 人目の村人のひとこと（1時間ごとに変わる）
+function personLine(i) {
+  const job = personJob(i);
+  const lines = PEOPLE_LINES[job];
+  const hour = Math.floor(Date.now() / 3600000);
+  const line = lines[Math.floor(hash01(peopleSeed() + i * 31 + hour * 977) * lines.length)];
+  return line.replace("{season}", currentSeason().name.replace(/^\S+\s*/, ""))
+             .replace("{rank}", RANKS[state.rankIndex].name);
+}
+// 30分ごとに、村人のだれか1人が話しかけてくる。あいさつすると少しおすそわけがもらえる
+const GREET_MIN = 30;
+function greetSlotNow() { return Math.floor(Date.now() / (GREET_MIN * 60000)); }
+function greetPerson() { return Math.floor(hash01(peopleSeed() + greetSlotNow() * 13) * villagerTotal()); }
+function greetGift() {
+  // その人の仕事の資源を、今の生産の30秒ぶん（のんびり中・遠征中の人は木）
+  const job = personJob(greetPerson());
+  const key = JOBS.some(j => j.key === job) ? job : "wood";
+  const rate = Math.max(ratesPerSec()[key], 0);
+  return { [key]: Math.max(5, Math.round(rate * 30)) };
+}
+function doGreet() {
+  if (state.greetSlot === greetSlotNow()) return;
+  state.greetSlot = greetSlotNow();
+  const gift = greetGift();
+  for (const k in gift) { state.res[k] += gift[k]; earn(k, gift[k]); }
+  addLog("👋 " + personName(greetPerson()) + "にあいさつした。おすそわけ：" + lootText(gift, "・"));
+  sfx("coin"); vibrate(15);
+  const b = document.querySelector("#greet button");
+  if (b) { const r = b.getBoundingClientRect(); floatText(r.left + r.width / 2, r.top, "+" + lootText(gift, " ")); }
+}
+function renderPeople() {
+  const total = villagerTotal();
+  const i = greetPerson();
+  const done = state.greetSlot === greetSlotNow();
+  htmlOf("greet").value = `
+    <div class="item-desc">💬 <b>${personName(i)}</b>（${personJobName(personJob(i))}）「${escapeHtml(personLine(i))}」</div>
+    <button data-greet="1" ${done ? "disabled" : ""}>${done ? "あいさつ済み（30分ごとに別の人が来ます）" : "👋 あいさつする（おすそわけがもらえる）"}</button>`;
+  htmlOf("peopleSum").value = "👥 村のひとびと（" + total + "人）";
+  if (!document.getElementById("peopleBox").open) return; // 閉じているときは一覧を作らない（軽くするため）
+  const SHOW = 40; // 人数が多いときは、先頭の40人だけ表示
+  const rows = [];
+  for (let k = 0; k < Math.min(total, SHOW); k++) {
+    rows.push(`<div class="person-row"><b>${personName(k)}</b> <span class="item-desc">${personJobName(personJob(k))}</span><br><span class="item-desc">「${escapeHtml(personLine(k))}」</span></div>`);
+  }
+  if (total > SHOW) rows.push(`<div class="item-desc">ほか ${total - SHOW}人がくらしています</div>`);
+  htmlOf("peopleList").value = rows.join("");
+}
+document.getElementById("greet").addEventListener("click", e => {
+  if (e.target.closest("button[data-greet]")) { doGreet(); render(); }
+});
+document.getElementById("peopleBox").addEventListener("toggle", () => renderPeople());
 
 // 季節に合わせておまかせ：今いちばん伸ばしたい資源に多めに割り振る
 function autoAssignJobs() {
@@ -4514,6 +4620,7 @@ function render() {
   htmlOf("upgradePreview").value = previewHtml(UPGRADES, 2);
 
   renderJobs();
+  renderPeople();
   renderName();
   renderRequests();
   renderTrade();
