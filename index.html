@@ -356,6 +356,9 @@
     <h2>📅 今週のお題</h2>
     <div id="weekly"></div>
 
+    <h2>🏮 大祭の準備</h2>
+    <div id="fest" class="legacy"></div>
+
     <h2>できごと</h2>
     <div id="log"></div>
 
@@ -427,6 +430,8 @@
       <p>畑20で牧場（にわとり→パン、ひつじ→布、うし→畑の生産アップ）。家10で釣り池（20分ごとに魚がかかり、12匹までたまる。魚図鑑つき）。家5で音楽会（光った順に楽器をタップする記憶ゲーム、4時間に1回）。</p>
       <h3>💬 仲間とおしゃべり</h3>
       <p>2時間に1回、仲間が話しかけてきます（村人タブの「仲間たち」）。返事を選ぶと、その仲間の経験と得意な資源がもらえます。どちらの返事でも損はしません。</p>
+      <h3>🏮 大祭</h3>
+      <p>図書館と市場があると、記録タブで毎週「大祭」の準備ができます。5つの準備に資源を納めてそろえると、大祭をひらけます（1時間 生産×3＋伝承ポイント+2）。</p>
       <h3>🌠 流れ星</h3>
       <p>夜（20時〜翌4時）に開いていると、イベントで流れ星が出ることがあります。タップして願いごとを1つ選べます。</p>
       <h3>🏛 村の歩み</h3>
@@ -498,7 +503,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "5.7"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "5.8"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -649,6 +654,7 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              fest: null,         // 今週の大祭の準備（転生しても残る）
               talkAt: 0,          // 最後に仲間とおしゃべりした時刻（転生しても残る）
               chronicle: [],      // 村の歩み（年表、転生しても残る）
               pondAt: 0,          // 釣り池を最後に引き上げた時刻（転生しても残る）
@@ -1736,6 +1742,7 @@ const ACHIEVEMENTS = [
   { key: "fishall",   name: "池のぬしと友だち", desc: "魚図鑑をすべてうめる",   check: () => Object.keys(state.fishbook).length >= FISH.length },
   { key: "wish10",    name: "星に願いを",     desc: "流れ星に10回願いごとをする", check: () => (state.stats.wishes || 0) >= 10 },
   { key: "talk20",    name: "聞き上手",       desc: "仲間と20回おしゃべりする",  check: () => (state.stats.talks || 0) >= 20 },
+  { key: "fest1",     name: "お祭り村",       desc: "大祭をひらく",              check: () => (state.stats.fests || 0) >= 1 },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -1824,7 +1831,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2191,7 +2198,7 @@ function chronicleNote(text) {
   if (!state || !state.chronicle) return;
   const big = text.startsWith("🎉") || text.startsWith("🗺") || text.startsWith("🗿") || text.startsWith("🎖") ||
     text.includes("はじめての「お城」") || text.includes("はじめての「大聖堂」") || text.includes("★5") ||
-    text.includes("珍品の棚 12/") || text.includes("池のぬし");
+    text.includes("珍品の棚 12/") || text.includes("池のぬし") || text.startsWith("🎊 第");
   if (!big) return;
   state.chronicle.push({ t: Date.now(), text: text.replace(/<[^>]*>/g, "").slice(0, 80) });
   if (state.chronicle.length > CHRONICLE_MAX) state.chronicle.shift();
@@ -2283,6 +2290,78 @@ function renderDiary() {
   htmlOf("diary").value = pageHtml(today, "きょう（書きかけ）") + pages.map(p => pageHtml(p)).join("") +
     '<div class="item-desc">日付が変わると1ページ完成します（30ページまで。旅立っても残ります）</div>';
 }
+
+// =====================================================================
+//  大祭（週に1回、月曜日に準備がはじまる）
+//  5つの準備（屋台・舞台・ごちそう・花火・演目）に資源を納めて、ゲージを満タンにすると
+//  大祭を開けます。開くと1時間 生産×3 と、伝承ポイント +2（ずっと残る）。
+//  図書館と市場があると準備がはじまります。目標の量は、準備が始まった時の生産の2時間ぶん。
+// =====================================================================
+const FEST_PARTS = [
+  { key: "wood",      name: "🏮 屋台" },
+  { key: "stone",     name: "🎪 舞台" },
+  { key: "food",      name: "🍡 ごちそう" },
+  { key: "gold",      name: "🎆 花火" },
+  { key: "knowledge", name: "🎭 演目" },
+];
+const FEST_LEGACY = 2;
+function festUnlocked() { return state.built.library >= 1 && state.built.market >= 1; }
+function checkFest() {
+  if (!festUnlocked()) return;
+  const w = weekInfo();
+  if (state.fest && state.fest.week === w.key) return;
+  const rates = ratesPerSec(), targets = {}, paid = {};
+  FEST_PARTS.forEach(p => { targets[p.key] = Math.ceil(Math.max(100, (rates[p.key] || 0) * 7200)); paid[p.key] = 0; });
+  state.fest = { week: w.key, targets, paid, held: false };
+  if (gameStarted) addLog("🏮 今週の大祭の準備がはじまった。（記録タブ）");
+}
+function festReady() { return !!state.fest && !state.fest.held && FEST_PARTS.every(p => state.fest.paid[p.key] >= state.fest.targets[p.key]); }
+// 資源を納める（part: 資源の名前、all: true なら足りない分を全部）
+function donateFest(key, all) {
+  const f = state.fest;
+  if (!f || f.held) return;
+  const need = f.targets[key] - f.paid[key];
+  if (need <= 0) return;
+  const amt = Math.min(need, all ? state.res[key] : Math.max(1, Math.floor(state.res[key] * 0.1)), state.res[key]);
+  if (amt <= 0) return;
+  state.res[key] -= amt;
+  f.paid[key] += amt;
+  if (f.paid[key] >= f.targets[key]) addLog("🏮 大祭の「" + FEST_PARTS.find(p => p.key === key).name + "」の準備ができた！");
+  sfx("build"); vibrate(15);
+}
+function holdFest() {
+  if (!festReady()) return;
+  state.fest.held = true;
+  addBoost(3, 60 * 60 * 1000);
+  state.legacy.points += FEST_LEGACY;
+  state.stats.fests = (state.stats.fests || 0) + 1;
+  addLog("🎊 第" + state.stats.fests + "回 大祭がひらかれた！ 1時間 生産 ×3、伝承ポイント +" + FEST_LEGACY + "！");
+  showBanner("🎊 大祭だ！"); sfx("fanfare"); flash(); vibrate([30, 40, 30, 40, 80]);
+  if (settings.fx) confetti(window.innerWidth / 2, window.innerHeight / 3, 60, 200);
+}
+function renderFest() {
+  if (!festUnlocked()) { htmlOf("fest").value = '<div class="item-desc">🔒 図書館と市場を建てると、毎週「大祭」の準備ができるようになります</div>'; return; }
+  checkFest();
+  const f = state.fest;
+  if (f.held) { htmlOf("fest").value = `<div>🎊 今週の大祭は大成功でした！ 次の準備は月曜日から。</div><div class="ach">これまでの大祭：${state.stats.fests || 0}回</div>`; return; }
+  const rows = FEST_PARTS.map(p => {
+    const t = f.targets[p.key], v = Math.min(t, f.paid[p.key]), done = v >= t;
+    return `<div class="request"><div><b>${p.name}</b>（${resName(p.key)}）${done ? " ✅" : ""}</div>
+      <div class="bar"><div style="width:${Math.round(v / t * 100)}%"></div></div>
+      <div class="item-cost">${fmt(v)} / ${fmt(t)}</div>
+      ${done ? "" : `<div class="job-tools"><button data-fest="${p.key}">10%を納める</button><button data-fest="${p.key}" data-all="1">足りない分を納める</button></div>`}</div>`;
+  }).join("");
+  htmlOf("fest").value = rows +
+    (festReady() ? '<button id="festBtn" class="journey">🎊 大祭をひらく！</button>' : "") +
+    `<div class="item-desc">5つ全部そろうと大祭をひらけます：1時間 生産×3 ＋ 伝承ポイント +${FEST_LEGACY}（ずっと残る）。準備は毎週月曜に新しくなります。</div>`;
+}
+document.getElementById("fest").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.id === "festBtn") holdFest();
+  else if (b.dataset.fest) donateFest(b.dataset.fest, !!b.dataset.all);
+  render(); save();
+});
 
 // =====================================================================
 //  週替わりのお題
@@ -2379,7 +2458,7 @@ function renderDots() {
   const talkOk = Object.keys(state.heroes).length > 0 && talkWait() <= 0;   // 仲間が話したがっている
   const pondOk = pondUnlocked() && pondStock() >= POND_MAX;            // 釣り池がいっぱい
   document.getElementById("dot-people").classList.toggle("on", !!(expReady || expIdle || reqOk || concertOk || pondOk || talkOk));
-  document.getElementById("dot-record").classList.toggle("on", canJourney() || weeklyClaimable());
+  document.getElementById("dot-record").classList.toggle("on", canJourney() || weeklyClaimable() || festReady());
   // ブラウザのタブ名にも、遠征の帰還を表示
   document.title = (expReady ? "🎒 " : "") + "ちいさな村";
 }
@@ -3800,6 +3879,7 @@ function render() {
   renderAchievements();
   renderLegacy();
   renderWeekly();
+  renderFest();
   renderTalk();
   renderTodo();
   renderChronicle();
@@ -3949,6 +4029,7 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    s.fest = saved.fest || null;
     s.talkAt = saved.talkAt || 0;
     if (Array.isArray(saved.chronicle)) s.chronicle = saved.chronicle;
     s.pondAt = saved.pondAt || 0;
