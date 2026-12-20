@@ -233,6 +233,7 @@
   .decor-row { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
   .decor-row button { width: auto; margin: 0; font-size: 13px; padding: 6px 8px; background: #fff1c2; border: 1px solid #e2c77a; }
   .decor-own { font-size: 13px; padding: 6px 4px; }
+  .stat-sub { font-size: 12px; color: #6b5a40; padding-left: 8px; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
   /* 説明をかくす（設定「カードを小さく」） */
@@ -790,22 +791,28 @@ function costText(cost) {
 }
 
 // 全体にかかる倍率（家とお城の効果）
+// 全体の生産倍率の「内訳」。1行が [名前, 倍率] 。全部かけ合わせたものが globalMult()。
+// 新しいボーナスを足すときは、ここに1行足すだけで統計の内訳にも出ます。
+function globalParts() {
+  return [
+    ["🏠 家（1軒 +" + (hasResearch("architecture") ? 15 : 10) + "%）", 1 + (hasResearch("architecture") ? 0.15 : 0.1) * state.built.house],
+    ["🏰 お城（1つ ×1.5）",        Math.pow(1.5, state.built.castle)],
+    ["⛪ 大聖堂（1つ ×1.25）",     Math.pow(1.25, state.built.cathedral)],
+    ["🌈 虹の橋（1つ ×1.05）",     Math.pow(1.05, state.built.rainbowbridge)],
+    ["🏆 実績（1つ +2%）",          achievementMult()],
+    ["🎉 村の格（1つ +5%）",        1 + RANK_BONUS * state.rankIndex],
+    ["🗿 記念碑（1段階 ×1.5）",     Math.pow(MONUMENT_MULT, state.monument)],
+    ["🧭 伝承ポイント（1点 +10%）", 1 + LEGACY_BONUS * state.legacy.points],
+    ["💎 宝物（1つ +3%）",          1 + TREASURE_BONUS * Object.keys(state.treasures).length],
+    ["🎁 行事の記念品（1つ +2%）",  1 + SOUVENIR_BONUS * souvenirCount()],
+    ["🎖 週の勲章（1つ +1%）",      1 + WEEKLY_MEDAL_BONUS * (state.stats.weeklyMedals || 0)],
+    ["🐪 珍品（1つ +1%）",          1 + CURIO_BONUS * curioCount()],
+    ["🎀 季節の飾り（1つ +1%）",    1 + DECOR_BONUS * decorCount()],
+    ["🎆 祭りなど（時間限定）",     boostActive() ? state.boost.mult : 1],
+  ];
+}
 function globalMult() {
-  let m = 1 + (hasResearch("architecture") ? 0.15 : 0.1) * state.built.house; // 家1軒につき +10%（建築学で +15%）
-  m *= Math.pow(1.5, state.built.castle);  // お城1つにつき 1.5倍
-  m *= Math.pow(1.25, state.built.cathedral); // 大聖堂1つにつき 1.25倍
-  m *= Math.pow(1.05, state.built.rainbowbridge); // 虹の橋1つにつき 1.05倍
-  m *= achievementMult();                   // 実績1つにつき +2%
-  m *= 1 + RANK_BONUS * state.rankIndex;    // 村の格1つにつき +5%
-  m *= Math.pow(MONUMENT_MULT, state.monument); // 記念碑1段階につき 1.5倍
-  m *= 1 + LEGACY_BONUS * state.legacy.points; // 伝承ポイント1につき +10%
-  m *= 1 + TREASURE_BONUS * Object.keys(state.treasures).length; // 宝物1つにつき +3%
-  m *= 1 + SOUVENIR_BONUS * souvenirCount();                     // 記念品1つにつき +2%
-  m *= 1 + WEEKLY_MEDAL_BONUS * (state.stats.weeklyMedals || 0); // 週の勲章1つにつき +1%
-  m *= 1 + CURIO_BONUS * curioCount();                            // 珍品1つにつき +1%
-  m *= 1 + DECOR_BONUS * decorCount();                            // 季節の飾り1つにつき +1%
-  if (boostActive()) m *= state.boost.mult; // イベント「豊作の祭り」中
-  return m;
+  return globalParts().reduce((m, [, x]) => m * x, 1);
 }
 
 // ある建物にかかる改良の倍率
@@ -3320,7 +3327,11 @@ function renderStats() {
   ];
   RESOURCES.forEach(r => rows.push(["これまでに集めた" + r.name, fmt(st.earned[r.key] || 0)]));
   rows.push(["全体の生産倍率", "×" + fmt(globalMult())]);
-  htmlOf("statsList").value = rows.map(([a, b]) => `<div class="stat-row"><span>${a}</span><b>${b}</b></div>`).join("");
+  // 内訳（効いているものだけ）
+  const parts = globalParts().filter(([, x]) => x !== 1)
+    .map(([a, x]) => `<div class="stat-row stat-sub"><span>${a}</span><b>×${x < 10 ? x.toFixed(2) : fmt(x)}</b></div>`).join("");
+  htmlOf("statsList").value = rows.map(([a, b]) => `<div class="stat-row"><span>${a}</span><b>${b}</b></div>`).join("") +
+    (parts ? '<div class="item-desc" style="margin-top:6px">生産倍率の内訳</div>' + parts : "");
 }
 
 
