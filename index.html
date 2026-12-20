@@ -59,6 +59,10 @@
   .buy-mode { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 6px; }
   .buy-mode button { text-align: center; padding: 6px; font-size: 13px; background: #e8e0cf; margin: 0; }
   .buy-mode button.active { background: #6b8e4e; color: #fff; font-weight: bold; }
+  #achBox { background: #fff; border-radius: 10px; padding: 10px 12px; }
+  #achBox summary { font-weight: bold; cursor: pointer; }
+  .ach { font-size: 12px; color: #a08f74; margin: 4px 0; }
+  .ach.done { color: #3b3226; }
   .version { font-size: 11px; color: #a08f74; text-align: center; margin-top: 8px; }
   .item-effect { font-size: 12px; color: #4f7a2e; }        /* 建物の効果 */
   .item-wait { font-size: 11px; color: #a08f74; }          /* あと何秒で買えるか */
@@ -168,6 +172,13 @@
   <div id="upgrades"></div>
   <div id="upgradePreview"></div>
 
+  <h2>実績</h2>
+  <!-- details は、タップで開いたり閉じたりできる入れ物です -->
+  <details id="achBox">
+    <summary id="achSummary"></summary>
+    <div id="achList"></div>
+  </details>
+
   <h2>できごと</h2>
   <div id="log"></div>
 
@@ -192,7 +203,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "1.5"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "1.6"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -291,8 +302,11 @@ const RANKS = [
 // =====================================================================
 function newState() {
   const s = { res: {}, built: {}, upgrades: {}, seen: {}, lastTime: Date.now(), rankIndex: 0, log: [],
-              boost: { until: 0, mult: 1 } };
-  RESOURCES.forEach(r => s.res[r.key] = 0);
+              boost: { until: 0, mult: 1 },
+              // 統計（転生しても消えない） earned=これまでの合計、runEarned=今の村での合計
+              stats: { taps: 0, events: 0, earned: {}, runEarned: {}, longestAwaySec: 0 },
+              achievements: {} };  // 達成した実績（転生しても消えない）
+  RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
 }
@@ -371,6 +385,7 @@ function globalMult() {
   let m = 1 + 0.1 * state.built.house;   // 家1軒につき +10%
   m *= Math.pow(1.5, state.built.castle);  // お城1つにつき 1.5倍
   m *= Math.pow(1.25, state.built.cathedral); // 大聖堂1つにつき 1.25倍
+  m *= achievementMult();                   // 実績1つにつき +2%
   if (boostActive()) m *= state.boost.mult; // イベント「豊作の祭り」中
   return m;
 }
@@ -441,8 +456,17 @@ function advance(sec) {
         ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() : 1);
       r = r - full + full * marketRatio;
     }
+    const before = state.res[k];
     state.res[k] = Math.max(0, state.res[k] + r * sec);
+    earn(k, state.res[k] - before);
   }
+}
+
+// 稼いだ量を統計に記録する（増えたときだけ）
+function earn(key, amount) {
+  if (amount <= 0) return;
+  state.stats.earned[key] += amount;
+  state.stats.runEarned[key] += amount;
 }
 
 // =====================================================================
@@ -642,7 +666,10 @@ function renderEvent() {
 
 document.getElementById("event").addEventListener("click", e => {
   if (!currentEvent || !e.target.closest("#eventBtn")) return;
+  const before = { ...state.res };
   const msg = currentEvent.ev.run();
+  for (const k in state.res) earn(k, state.res[k] - before[k]);
+  state.stats.events++;
   addLog("🎁 " + msg);
   floatText(e.clientX, e.clientY, "ボーナス！");
   confetti(e.clientX, e.clientY, 40, 160);
@@ -651,6 +678,69 @@ document.getElementById("event").addEventListener("click", e => {
   scheduleNextEvent();
   checkNewThings(); render(); save();
 });
+
+
+// =====================================================================
+//  実績
+//  条件(check)を満たすと達成。1つ達成するごとに全体の生産 +2%。
+//  転生しても消えません。
+// =====================================================================
+const ACHIEVEMENT_BONUS = 0.02;
+const totalBuilt = () => Object.values(state.built).reduce((a, b) => a + b, 0);
+const ACHIEVEMENTS = [
+  { key: "tap100",    name: "働き者",         desc: "100回タップする",          check: () => state.stats.taps >= 100 },
+  { key: "tap1000",   name: "疲れ知らず",     desc: "1,000回タップする",        check: () => state.stats.taps >= 1000 },
+  { key: "tap10000",  name: "伝説の木こり",   desc: "10,000回タップする",       check: () => state.stats.taps >= 10000 },
+  { key: "wood1k",    name: "木の山",         desc: "木を合計1,000集める",      check: () => state.stats.earned.wood >= 1e3 },
+  { key: "wood1m",    name: "森の主",         desc: "木を合計100万集める",      check: () => state.stats.earned.wood >= 1e6 },
+  { key: "wood1b",    name: "大森林",         desc: "木を合計10億集める",       check: () => state.stats.earned.wood >= 1e9 },
+  { key: "stone1m",   name: "石の城壁",       desc: "石を合計100万集める",      check: () => state.stats.earned.stone >= 1e6 },
+  { key: "food10k",   name: "満腹の村",       desc: "食料を合計1万集める",      check: () => state.stats.earned.food >= 1e4 },
+  { key: "gold100",   name: "はじめての金貨", desc: "金貨を合計100集める",      check: () => state.stats.earned.gold >= 100 },
+  { key: "gold1m",    name: "大金持ち",       desc: "金貨を合計100万集める",    check: () => state.stats.earned.gold >= 1e6 },
+  { key: "built10",   name: "建築家",         desc: "建物を合わせて10建てる",   check: () => totalBuilt() >= 10 },
+  { key: "built100",  name: "棟梁",           desc: "建物を合わせて100建てる",  check: () => totalBuilt() >= 100 },
+  { key: "built500",  name: "都市計画",       desc: "建物を合わせて500建てる",  check: () => totalBuilt() >= 500 },
+  { key: "lumber50",  name: "きこりの里",     desc: "きこり小屋を50建てる",     check: () => state.built.lumber >= 50 },
+  { key: "house25",   name: "にぎやかな通り", desc: "家を25建てる",             check: () => state.built.house >= 25 },
+  { key: "castle1",   name: "一国一城",       desc: "お城を建てる",             check: () => state.built.castle >= 1 },
+  { key: "cathedral1",name: "祈りの鐘",       desc: "大聖堂を建てる",           check: () => state.built.cathedral >= 1 },
+  { key: "allupg",    name: "道具マニア",     desc: "改良をすべて手に入れる",   check: () => UPGRADES.every(u => state.upgrades[u.key]) },
+  { key: "event5",    name: "幸運な村",       desc: "イベントを5回受け取る",    check: () => state.stats.events >= 5 },
+  { key: "event50",   name: "お祭り好き",     desc: "イベントを50回受け取る",   check: () => state.stats.events >= 50 },
+  { key: "away12",    name: "長旅からの帰還", desc: "12時間以上留守にして戻る", check: () => state.stats.longestAwaySec >= 12 * 3600 },
+  { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
+];
+
+function achievementCount() { return Object.keys(state.achievements).length; }
+function achievementMult() { return 1 + ACHIEVEMENT_BONUS * achievementCount(); }
+
+// 達成したかを調べる（毎フレーム呼ばれる）
+function checkAchievements() {
+  ACHIEVEMENTS.forEach(a => {
+    if (state.achievements[a.key] || !a.check()) return;
+    state.achievements[a.key] = true;
+    addLog("🏆 実績「" + a.name + "」を達成！（生産 +" + ACHIEVEMENT_BONUS * 100 + "%）");
+    if (gameStarted) {
+      floatText(window.innerWidth / 2, window.innerHeight * 0.3, "🏆 " + a.name);
+      confetti(window.innerWidth / 2, window.innerHeight * 0.3, 30, 150);
+      vibrate([20, 30, 20]);
+    }
+  });
+}
+
+// 実績の一覧を描く
+function renderAchievements() {
+  document.getElementById("achSummary").textContent =
+    "🏆 実績 " + achievementCount() + " / " + ACHIEVEMENTS.length +
+    "（生産 +" + Math.round(ACHIEVEMENT_BONUS * 100 * achievementCount()) + "%）";
+  // 一覧は開いているときだけ描き直す（毎回描くと重いため）
+  if (!document.getElementById("achBox").open) return;
+  document.getElementById("achList").innerHTML = ACHIEVEMENTS.map(a => {
+    const done = state.achievements[a.key];
+    return `<div class="ach ${done ? "done" : ""}">${done ? "🏆" : "・"} <b>${a.name}</b>　${a.desc}</div>`;
+  }).join("") + `<div class="ach">タップ ${state.stats.taps.toLocaleString()}回 ／ イベント ${state.stats.events}回</div>`;
+}
 
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
@@ -870,6 +960,8 @@ function render() {
   // 次の改良の予告（2つ）
   document.getElementById("upgradePreview").innerHTML = previewHtml(UPGRADES, 2);
 
+  renderAchievements();
+
   // ログ
   document.getElementById("log").innerHTML = state.log.map(t => "<p>" + t + "</p>").join("");
 }
@@ -879,12 +971,14 @@ function render() {
 // =====================================================================
 document.getElementById("tapWood").addEventListener("click", e => {
   state.res.wood += tapAmount();
+  earn("wood", tapAmount()); state.stats.taps++;
   floatText(e.clientX, e.clientY, "+" + fmt(tapAmount()) + " 🪵"); // 押した場所に数字
   pop(e.currentTarget); vibrate(8);
   checkNewThings(); render();
 });
 document.getElementById("tapStone").addEventListener("click", e => {
   state.res.stone += tapAmount();
+  earn("stone", tapAmount()); state.stats.taps++;
   floatText(e.clientX, e.clientY, "+" + fmt(tapAmount()) + " 🪨"); // 押した場所に数字
   pop(e.currentTarget); vibrate(8);
   checkNewThings(); render();
@@ -900,6 +994,7 @@ document.getElementById("buildings").addEventListener("click", e => {
   if (!canAfford(cost)) return;
   pay(cost);
   const wasZero = state.built[b.key] === 0;
+  if (boostActive()) state.stats.festivalBuilds = (state.stats.festivalBuilds || 0) + count;
   state.built[b.key] += count;
   // ボタンの真ん中から紙吹雪（この後 render でボタンが作り直されるので、先に位置を測る）
   const r = btn.getBoundingClientRect();
@@ -975,6 +1070,12 @@ function load() {
     s.rankIndex = saved.rankIndex || 0;
     s.log = saved.log || [];
     if (saved.boost) s.boost = saved.boost;
+    if (saved.stats) {
+      Object.assign(s.stats, saved.stats, {
+        earned: Object.assign(s.stats.earned, saved.stats.earned),
+        runEarned: Object.assign(s.stats.runEarned, saved.stats.runEarned) });
+    }
+    Object.assign(s.achievements, saved.achievements);
     state = s;
     return true;
   } catch (err) {
@@ -987,6 +1088,7 @@ function load() {
 function applyOffline() {
   const sec = Math.min((Date.now() - state.lastTime) / 1000, offlineMaxHours() * 3600) * SPEED;
   if (sec < 10) return; // 10秒未満なら何もしない
+  state.stats.longestAwaySec = Math.max(state.stats.longestAwaySec, sec);
   const before = { ...state.res };
   advance(sec);
   const gained = RESOURCES
@@ -1023,6 +1125,7 @@ setInterval(() => {
   if (sec > 10) { state.lastTime = now - sec * 1000; applyOffline(); }
   else advance(sec * SPEED);
   updateEvents();
+  checkAchievements();
   checkNewThings();
   render();
 }, 200);
