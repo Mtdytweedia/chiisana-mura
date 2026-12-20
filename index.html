@@ -62,6 +62,7 @@
   .map.winter { background: linear-gradient(#dfe8ef 0 16%, #f3f5f7 16% 100%); }
   .map.autumn { background: linear-gradient(#f3dfc6 0 16%, #efe3c4 16% 100%); }
   .map.night  { background: linear-gradient(#26324f 0 16%, #4b5a46 16% 100%); }
+  #heroSummary { cursor: pointer; }
   #codexSummary { font-weight: bold; cursor: pointer; }
   .codex-h { font-size: 13px; margin: 10px 0 2px; color: #4f7a2e; }
   .hero { padding: 6px 0; border-bottom: 1px dashed #d8cfbd; font-size: 13px; }
@@ -260,11 +261,9 @@
 
   <!-- ===== タブ2：村人 ===== -->
   <section class="tab" id="tab-people" hidden>
-    <h2>おみくじ</h2>
-    <div id="omikuji" class="legacy"></div>
-
-    <h2>仲間たち</h2>
-    <div id="heroes" class="legacy"></div>
+    <!-- よく使う順：時間で進むもの（遠征・依頼）→ 仕事 → たまに見るもの（折りたたみ） -->
+    <h2>遠征</h2>
+    <div id="expedition" class="legacy"></div>
 
     <h2>依頼掲示板</h2>
     <div id="requests" class="legacy"></div>
@@ -272,8 +271,14 @@
     <h2>村人の仕事</h2>
     <div id="jobs" class="legacy"></div>
 
-    <h2>遠征</h2>
-    <div id="expedition" class="legacy"></div>
+    <h2>おみくじ</h2>
+    <div id="omikuji" class="legacy"></div>
+
+    <h2>仲間たち</h2>
+    <details id="heroBox" class="legacy" open>
+      <summary id="heroSummary"></summary>
+      <div id="heroes"></div>
+    </details>
   </section>
 
   <!-- ===== タブ3：記録 ===== -->
@@ -387,7 +392,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "3.8"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "3.9"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -1146,6 +1151,12 @@ renderSettings();
 const EVENT_SHOW_SEC = 30;                  // ボタンが出ている時間
 const EVENT_INTERVAL_SEC = [120, 300];      // 次のイベントまでの間隔（最短, 最長）
 
+// ブースト（祭り）を追加する。すでにかかっているときは、
+// 残り時間に足し、倍率は大きいほうを使う（×3が×2で上書きされないように）
+function addBoost(mult, ms) {
+  if (boostActive()) state.boost = { until: state.boost.until + ms, mult: Math.max(mult, state.boost.mult) };
+  else state.boost = { until: Date.now() + ms, mult };
+}
 // ブースト（祭り）が今かかっているか
 function boostActive() { return state.boost && Date.now() < state.boost.until; }
 
@@ -1166,7 +1177,7 @@ const EVENTS = [
   { key: "festival", title: "🎆 豊作の祭りがはじまる！", sub: "タップで60秒間 生産 ×2",
     can: () => state.built.farm > 0 && !boostActive(),
     run: () => {
-      state.boost = { until: Date.now() + 60000, mult: 2 };
+      addBoost(2, 60000);
       return "祭りで村がにぎわっている！60秒間、生産が2倍。";
     } },
   { key: "sheep", title: "🐑 迷子の羊を見つけた！", sub: "タップで食料を受け取る",
@@ -1359,6 +1370,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -1811,8 +1823,7 @@ function deliverRequest(i) {
     state.res[r.reward.key] += amt; earn(r.reward.key, amt);
   }
   else {
-    const base = boostActive() ? state.boost.until : Date.now();
-    state.boost = { until: base + r.reward.minutes * 60000, mult: 2 };
+    addBoost(2, r.reward.minutes * 60000);
   }
   state.requests.splice(i, 1);
   state.stats.requests = (state.stats.requests || 0) + 1;
@@ -2077,8 +2088,7 @@ function claimDaily() {
   let msg = "🎁 " + streak + "日目のおくりもの：" + Object.keys(loot).map(k =>
     RESOURCES.find(r => r.key === k).name + " +" + fmt(loot[k])).join("、");
   if (streak % 7 === 0) {
-    const base = boostActive() ? state.boost.until : Date.now();
-    state.boost = { until: base + 30 * 60000, mult: 2 };
+    addBoost(2, 30 * 60000);
     msg += "　さらに7日連続のお祝いで🎆祭り30分！";
   }
   state.daily = { last: dateKey(Date.now()), streak };
@@ -2331,6 +2341,8 @@ function heroChatter() {
   return [(title ? title + "・" : "") + h.name, line];
 }
 function renderHeroes() {
+  const n = Object.keys(state.heroes).length;
+  document.getElementById("heroSummary").innerHTML = "<b>🙋 仲間 " + n + " / " + HEROES.length + "人</b>";
   htmlOf("heroes").value = HEROES.map(h => {
     if (!state.heroes[h.key]) return `<div class="ach">🔒 ？？？（家が${h.join}軒になると、だれかがやってくる）</div>`;
     const lv = heroLevel(h.key), exp = state.heroes[h.key].exp;
@@ -2374,8 +2386,7 @@ function drawOmikuji() {
   for (const x of OMIKUJI) { if ((r -= x.weight) < 0) { o = x; break; } }
   let got = "";
   if (o.reward === "boost") {
-    const base = boostActive() ? state.boost.until : Date.now();
-    state.boost = { until: base + o.min * 60000, mult: o.mult };
+    addBoost(o.mult, o.min * 60000);
     got = "🎆 生産 ×" + o.mult + " を" + o.min + "分！";
     showBanner("⛩ 大吉！");
   } else if (o.reward === "loot") {
