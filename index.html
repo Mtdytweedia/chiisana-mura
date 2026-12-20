@@ -538,7 +538,7 @@
 
       <details><summary><b>🌱 はじめの1日</b></summary>
         <h3>基本</h3>
-        <p>「木を切る」「石を掘る」で資源を集め、建物を建てると資源が自動で増えます。建物は買うたびに値段が上がります。⭐おすすめは「貯まるまでの時間＋元が取れるまでの時間」が一番短いもの。「×10」「最大」でまとめ買いもできます。建物タブの「ひとっとび」ボタンで、改良・研究などの欄へすぐ移動できます。「⭐ おすすめ」を押すと、おすすめの建物まで自動でスクロールします。</p>
+        <p>「木を切る」「石を掘る」で資源を集め、建物を建てると資源が自動で増えます。建物は買うたびに値段が上がります。⭐おすすめは「貯まるまでの時間＋元が取れるまでの時間」が一番短いもの。「×10」「最大」でまとめ買いもできます。目標の下の「📒 村長の手帳」を開くと、次にやるとよいことを3つ教えてくれます。建物タブの「ひとっとび」ボタンで、改良・研究などの欄へすぐ移動できます。「⭐ おすすめ」を押すと、おすすめの建物まで自動でスクロールします。</p>
         <h3>留守の間</h3>
         <p>閉じていても最大12時間ぶん進みます（倉庫で最大48時間）。5分以上たってから開くと「おかえり画面」と📰村だより（留守中の出来事）が出ます。</p>
         <h3>季節と天気・イベント</h3>
@@ -559,6 +559,8 @@
         <p>2時間に1回、仲間が話しかけてきます（返事はどちらでも損なし）。家3軒で、6時間に1回、旅人がなぞなぞを出しにきます（正解で知識、はずれてもおまけ）。</p>
         <h3>🎂 仲間の誕生日</h3>
         <p>仲間にはそれぞれ誕生日があります（仲間たちの欄に表示）。当日にごちそうを届けると、その仲間の経験 +50。</p>
+        <h3>やることリストと⏰時刻</h3>
+        <p>村人タブのやることリストの上と、おかえり画面の最後に「次は○時ごろ開くと、遠征・釣り池・音楽会がそろいます」と出ます。1日に何回か開くときの目安にしてください。</p>
         <h3>村人の仕事と仲間たち</h3>
         <p>家1軒につき村人が2人増えます。仕事に割り振るとその資源が増えます（季節が変わったら「おまかせ」を押し直すのがおすすめ）。家が増えると名前のある仲間がやってきて、経験を積むとレベルが上がり、得意な資源が増えます。</p>
         <h3>村のひとびと</h3>
@@ -577,7 +579,7 @@
       </details>
 
       <details><summary><b>📜 記録タブ</b></summary>
-        <p>🏛 村の博物館では、宝物・記念品・珍品・魚・季節の飾り・思い出の品・親友の手作り品をまとめて眺められます。展示が多いほど来館者が増えます。建物カードの ℹ を押すと、その建物の小話が読めます。</p>
+        <p>🏛 村の博物館では、宝物・記念品・珍品・魚・季節の飾り・思い出の品・親友の手作り品をまとめて眺められます。展示が多いほど来館者が増えます。毎週テーマの部屋が変わる「特別展」は、その部屋の展示が3点以上あると週1回ひらけて、30分間 生産×2 になります。建物カードの ℹ を押すと、その建物の小話が読めます。</p>
         <p>📅今週のお題（全部達成で🎖週の勲章・生産+1%）、🏮大祭（毎週、5つの準備をそろえると1時間 生産×3＋伝承+2）、📔日記（1日1ページ）、🗞週刊 村の新聞、🏛村の歩み（年表と今月のまとめ）、📸記念アルバム、実績、図鑑、統計（生産倍率の内訳つき）があります。</p>
       </details>
 
@@ -641,7 +643,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "9.4"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "9.5"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -4367,6 +4369,12 @@ const GOALS = [
 // ---------------------------------------------------------------------
 function memoTips() {
   const tips = [];
+  // はじめたばかりの人むけ（9.5）
+  if (state.built.lumber < 3) tips.push({ score: 0, text: "🪓「木を切る」で木を集めて、きこり小屋を建てよう（木が自動で増える）" });
+  else if (state.seen.quarry && !state.built.quarry) tips.push({ score: 0, text: "⛏ 石切り場を建てよう（石が自動で増える）" });
+  else if (state.seen.farm && !state.built.farm) tips.push({ score: 0, text: "🌾 畑を建てよう（食料は家を建てるのに必要）" });
+  else if (state.seen.house && !state.built.house) tips.push({ score: 0, text: "🏠 家を建てよう（村人が増えて、村人タブの遊びがはじまる）" });
+  if (state.built.lumber + state.built.quarry > 0 && state.stats.taps < 30 && !state.built.house) tips.push({ score: 1, text: "⭐ 建物タブで⭐おすすめの付いたものを買うと、効率よく育つ" });
   // 名物の★：あと少しで★が増える建物
   BUILDINGS.filter(b => hasProduce(b) && state.built[b.key] > 0 && nextStar(b.key)).forEach(b => {
     const left = nextStar(b.key) - state.built[b.key];
@@ -4381,8 +4389,8 @@ function memoTips() {
   const near = Object.keys(state.bonds || {}).map(Number).filter(i => state.bonds[i] >= 2 && state.bonds[i] < FRIEND_BOND)
     .sort((a, b) => state.bonds[b] - state.bonds[a])[0];
   if (near !== undefined) tips.push({ score: 8 + 2 * (FRIEND_BOND - state.bonds[near]), text: `💞 ${personName(near)}とは、あと ${FRIEND_BOND - state.bonds[near]}回おねがいをかなえると親友` });
-  // 特別展
-  if (state.exhibitWeek !== weekInfo().key) {
+  // 特別展（博物館に1点でも展示があるときだけ）
+  if (museumCount() > 0 && state.exhibitWeek !== weekInfo().key) {
     const k = EXHIBIT_NEED - exhibitCount();
     tips.push(k <= 0 ? { score: 1, text: `🎪 今週の特別展「${exhibitRoom().name}」をひらける！（記録タブ）` }
       : { score: 10 + k * 3, text: `🏛 今週の特別展「${exhibitRoom().name}」まで、あと ${k}点` });
@@ -4393,7 +4401,7 @@ function memoTips() {
     tips.push({ score: 12, text: `🗄 思い出の棚：${missing.join("・")}の季節のあそびがまだ` });
   }
   // 旅立ち
-  if (!canJourney()) tips.push({ score: 20, text: "🏰 お城を建てると、旅立ち（伝承ポイント）ができるようになる" });
+  if (!canJourney()) { if (state.seen.castle) tips.push({ score: 20, text: "🏰 お城を建てると、旅立ち（伝承ポイント）ができるようになる" }); }
   else {
     const gain = pendingLegacy();
     if (gain >= Math.max(5, state.legacy.points * 0.5)) tips.push({ score: 4, text: `🧭 いま旅立つと伝承ポイント +${fmt(gain)}（今は ${fmt(state.legacy.points)}点）。旅立ちどき！` });
