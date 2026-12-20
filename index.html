@@ -220,8 +220,9 @@
   #fishbook { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; margin-top: 4px; }
   .chron { font-size: 13px; padding: 3px 0; border-bottom: 1px dotted #e0d6c2; }
   .chron-date { color: #8a7a62; font-size: 11px; margin-right: 6px; }
+  .wish { display: block; width: 100%; margin: 6px 0; text-align: left; background: #2f3a5c; color: #fff6d0; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
-  .jump button { flex: 1 0 auto; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
+  .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
   /* 説明をかくす（設定「カードを小さく」） */
   body.compact #buildings .item-desc, body.compact #upgrades .item-desc { display: none; }
   .flash { position: absolute; inset: 0; background: #fff3c4; animation: flash 0.5s ease-out forwards; }
@@ -412,6 +413,12 @@
       <p>村人を30分〜8時間の遠征に送ると、戦利品と、ときどき宝物（1つで生産+3%、ずっと残る）を持ち帰ります。寝る前に送り出すと朝に帰ってきます。</p>
       <h3>📮 依頼と🎁イベント</h3>
       <p>依頼は20分に1件、最大3件たまります。届けるとお礼がもらえます。開いている間は、ときどき金色のボタン（イベント）が出るので、30秒以内にタップ。</p>
+      <h3>🐾 牧場・🎣 釣り池・🎵 音楽会（村人タブ）</h3>
+      <p>畑20で牧場（にわとり→パン、ひつじ→布、うし→畑の生産アップ）。家10で釣り池（20分ごとに魚がかかり、12匹までたまる。魚図鑑つき）。家5で音楽会（光った順に楽器をタップする記憶ゲーム、4時間に1回）。</p>
+      <h3>🌠 流れ星</h3>
+      <p>夜（20時〜翌4時）に開いていると、イベントで流れ星が出ることがあります。タップして願いごとを1つ選べます。</p>
+      <h3>🏛 村の歩み</h3>
+      <p>記録タブに、格が上がった・旅立った等の節目を日時つきで残す年表と、今月のまとめがあります。</p>
       <h3>🌸 季節の依頼</h3>
       <p>季節（6時間）ごとに1つだけ、特別な依頼が掲示板の一番上に出ます。届けると知識と仲間の経験がもらえます。</p>
       <h3>🔬 研究と⚖交易</h3>
@@ -479,7 +486,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "5.4"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "5.5"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -1586,6 +1593,9 @@ const EVENTS = [
       state.res.gold += g;
       return "鉱脈から 🪙 金貨 " + fmt(g) + " を掘り出した！";
     } },
+  { key: "star", title: "🌠 流れ星だ！", sub: "タップして願いごとをしよう（夜だけ）",
+    can: () => isNight(),
+    run: () => { showWishes(); return "流れ星に願いをかけた…"; } },
   { key: "lumberjack", title: "🪓 旅のきこりが手伝ってくれる！", sub: "タップで木をたくさん受け取る",
     can: () => state.built.lumber >= 5,
     run: () => {
@@ -1594,6 +1604,35 @@ const EVENTS = [
       return "旅のきこりが 🪵 木 " + fmt(w) + " を切ってくれた。";
     } },
 ];
+
+// ---------------------------------------------------------------------
+//  流れ星（夜 20時〜翌4時だけ出るイベント）
+//  タップすると願いごとを3つから選べます。
+// ---------------------------------------------------------------------
+function isNight() { const h = new Date(Date.now()).getHours(); return h >= 20 || h < 4; }
+const WISHES = [
+  { key: "gold",  text: "💰 お金持ちになりたい",     run: () => { const g = Math.max(50, ratesPerSec().gold * 600); state.res.gold += g; earn("gold", g); return "🪙 金貨 " + fmt(g) + " が空から降ってきた！"; } },
+  { key: "wise",  text: "📚 かしこくなりたい",       run: () => { const k = Math.max(5, ratesPerSec().knowledge * 600); state.res.knowledge += k; earn("knowledge", k); return "📚 知識 " + fmt(k) + " がひらめいた！"; } },
+  { key: "fest",  text: "🎆 村がにぎわいますように", run: () => { addBoost(2, 10 * 60 * 1000); return "10分間、生産が2倍になった！"; } },
+  { key: "friends", text: "🤝 仲間が元気でありますように", run: () => { giveHeroExp(20, "流れ星"); return "仲間たちの経験 +20！"; } },
+];
+function showWishes() {
+  document.getElementById("welcomeTitle").textContent = "🌠 流れ星に願いごと";
+  document.getElementById("welcomeBody").innerHTML = "<p>消えてしまう前に、ひとつだけ選ぼう。</p>" +
+    WISHES.map(w => `<button class="wish" data-wish="${w.key}">${w.text}</button>`).join("");
+  document.getElementById("welcome").hidden = false;
+}
+document.getElementById("welcomeBody").addEventListener("click", e => {
+  const b = e.target.closest("button[data-wish]");
+  if (!b) return;
+  const w = WISHES.find(x => x.key === b.dataset.wish);
+  const msg = w.run();
+  state.stats.wishes = (state.stats.wishes || 0) + 1;
+  addLog("🌠 流れ星に「" + w.text.slice(2).trim() + "」と願った。" + msg);
+  document.getElementById("welcomeBody").innerHTML = "<p>" + msg + "</p>";
+  sfx("fanfare"); confetti(window.innerWidth / 2, window.innerHeight / 3, 40, 160);
+  render(); save();
+});
 
 let currentEvent = null;  // 今出ているイベント（保存しない）
 let nextEventAt = Date.now() + (5 + Math.random() * 10) * 1000 / SPEED;
@@ -1684,6 +1723,7 @@ const ACHIEVEMENTS = [
   { key: "concert8",  name: "村の楽団",       desc: "音楽会で8音の合奏をやりとげる", check: () => (state.stats.concertBest || 0) >= 8 },
   { key: "fish6",     name: "釣り名人",       desc: "魚図鑑を6種類うめる",      check: () => Object.keys(state.fishbook).length >= 6 },
   { key: "fishall",   name: "池のぬしと友だち", desc: "魚図鑑をすべてうめる",   check: () => Object.keys(state.fishbook).length >= FISH.length },
+  { key: "wish10",    name: "星に願いを",     desc: "流れ星に10回願いごとをする", check: () => (state.stats.wishes || 0) >= 10 },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -2115,7 +2155,10 @@ function autoBuyTick(sec) {
   if (autoBuyOnce()) checkNewThings();
 }
 function renderAutoBuy() {
-  if (!autoUnlocked()) { htmlOf("autoBuy").value = '<div class="item-desc">🔒 1回旅立つと「🤖 村長におまかせ（自動建設）」が使えます</div>'; return; }
+  if (!autoUnlocked()) { // お城ができて旅立ちが近づくまでは、予告も出さない（画面をすっきり）
+    htmlOf("autoBuy").value = canJourney() ? '<div class="item-desc">🔒 1回旅立つと「🤖 村長におまかせ（自動建設）」が使えます</div>' : "";
+    return;
+  }
   htmlOf("autoBuy").value = `<button class="small-btn" id="autoBuyBtn">🤖 村長におまかせ：${state.autoBuy ? "ON" : "OFF"}</button>
     <div class="item-desc">ONにすると、村長が⭐おすすめを自動で建てます（どの資源も半分は残します・留守の間も2時間ごとに少し）。これまでに村長が建てた数：${state.stats.autoBuilds || 0}</div>`;
 }
@@ -2417,6 +2460,7 @@ function showIntro() {
     <p>② 建物が増えると、資源が<b>自動で</b>増えていきます</p>
     <p>③ ⭐おすすめ の付いたものを買うと、効率よく育ちます</p>
     <p>④ 閉じている間も村は育ちます。1日に何回か、のぞきにきてください</p>
+    <p>⑤ 村が育つと、👥村人タブ・📜記録タブにも遊びが増えていきます。下のタブに<b>赤い点</b>がついたら、のぞいてみよう</p>
     <p>くわしい遊び方は ⚙設定タブの「遊び方ガイド」にあります。</p>`;
   document.getElementById("welcome").hidden = false;
 }
