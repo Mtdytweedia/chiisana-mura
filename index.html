@@ -368,6 +368,7 @@
     </details>
 
     <h2 id="p-hero">仲間たち</h2>
+    <div id="birthday"></div>
     <div id="talk" class="legacy"></div>
     <details id="heroBox" class="legacy" open>
       <summary id="heroSummary"></summary>
@@ -487,6 +488,8 @@
         <p>家10で釣り池（20分ごとに魚がかかり12匹までたまる・魚図鑑つき）。畑20で牧場（にわとり→パン、ひつじ→布、うし→畑の生産アップ）。家5で音楽会（光った順に楽器をタップする記憶ゲーム、4時間に1回）。</p>
         <h3>💬 おしゃべり・🧙 ふしぎな旅人</h3>
         <p>2時間に1回、仲間が話しかけてきます（返事はどちらでも損なし）。家3軒で、6時間に1回、旅人がなぞなぞを出しにきます（正解で知識、はずれてもおまけ）。</p>
+        <h3>🎂 仲間の誕生日</h3>
+        <p>仲間にはそれぞれ誕生日があります（仲間たちの欄に表示）。当日にごちそうを届けると、その仲間の経験 +50。</p>
         <h3>村人の仕事と仲間たち</h3>
         <p>家1軒につき村人が2人増えます。仕事に割り振るとその資源が増えます（季節が変わったら「おまかせ」を押し直すのがおすすめ）。家が増えると名前のある仲間がやってきて、経験を積むとレベルが上がり、得意な資源が増えます。</p>
       </details>
@@ -564,7 +567,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "7.1"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "7.2"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -719,6 +722,7 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              birthdays: {},      // お祝いした誕生日（例："2026-jin"、転生しても残る）
               paperWeek: "",      // 新聞を最後に作った週（転生しても残る）
               papers: [],         // とっておいた新聞（最大12号、転生しても残る）
               riddleAt: 0,        // 最後になぞかけに答えた時刻（転生しても残る）
@@ -1958,6 +1962,7 @@ const ACHIEVEMENTS = [
   { key: "questall",  name: "物語の村",       desc: "物語をすべて完結させる",     check: () => QUESTS.every(q => state.questsDone[q.key]) },
   { key: "decor12",   name: "四季の村",       desc: "季節の飾りを12種類すべて集める", check: () => decorCount() >= DECORS.length },
   { key: "riddle10",  name: "なぞとき名人",   desc: "旅人のなぞかけに10問正解する", check: () => (state.stats.riddlesRight || 0) >= 10 },
+  { key: "bday1",     name: "おめでとう！",   desc: "仲間の誕生日をお祝いする",   check: () => Object.keys(state.birthdays).length >= 1 },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -2047,7 +2052,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2767,7 +2772,8 @@ function renderDots() {
   const reqOk = state.requests.some(r => state.res[r.key] >= r.amount) || (sr && !sr.done && state.res[sr.key] >= sr.amount) || questReady();
   const concertOk = concertUnlocked() && concertWait() <= 0 && !concert; // 音楽会が開ける
   const talkOk = (Object.keys(state.heroes).length > 0 && talkWait() <= 0)   // 仲間が話したがっている
-    || (riddleUnlocked() && riddleWait() <= 0);                              // 旅人が来ている
+    || (riddleUnlocked() && riddleWait() <= 0)                               // 旅人が来ている
+    || (birthdayToday() && !state.birthdays[birthdayKey(birthdayToday())]);   // 仲間の誕生日
   const pondOk = pondUnlocked() && pondStock() >= POND_MAX;            // 釣り池がいっぱい
   document.getElementById("dot-people").classList.toggle("on", !!(expReady || expIdle || reqOk || concertOk || pondOk || talkOk));
   document.getElementById("dot-record").classList.toggle("on", canJourney() || weeklyClaimable() || festReady());
@@ -3829,6 +3835,8 @@ function todoItems() {
     const n = pondStock();
     items.push({ name: "🎣 釣り池", goto: "p-pond", ready: n >= POND_MAX, text: n + "/" + POND_MAX + "匹" + (n >= POND_MAX ? "（いっぱい）" : "") });
   }
+  const bh = birthdayToday();
+  if (bh && !state.birthdays[birthdayKey(bh)]) items.push({ name: "🎂 誕生日", goto: "p-hero", ready: true, text: bh.name + "の誕生日！" });
   if (Object.keys(state.heroes).length) {
     const w = talkWait();
     items.push({ name: "💬 おしゃべり", goto: "p-hero", ready: w <= 0, text: w <= 0 ? "話しかけられている" : left(w) });
@@ -3958,6 +3966,58 @@ function heroChatter() {
   const title = heroTitle(h);
   return [(title ? title + "・" : "") + h.name, line];
 }
+// ---------------------------------------------------------------------
+//  仲間の誕生日（スマホの日付で、その日だけ）
+//  当日にごちそう（食料の生産1時間ぶん）を届けると、その仲間の経験 +50 と、ごきげんなひとこと。
+//  年に1回だけ（state.birthdays に "年-名前" で記録）。
+// ---------------------------------------------------------------------
+const BIRTHDAYS = { hana: [4, 3], goro: [7, 21], rili: [10, 10], mina: [1, 15], jin: [12, 22] };
+const BIRTHDAY_THANKS = {
+  hana: "わあ、おぼえててくれたの！？ ありがとう、最高の誕生日だよ！",
+  goro: "…照れるな。ありがとよ。今日の木はいつもより軽く感じる。",
+  rili: "ちょっと、こんなにいいの？ …ありがと。お返し、高くつくわよ？",
+  mina: "誕生日って、1年に1回の観測日みたいだね。ありがとう、うれしい！",
+  jin:  "旅の空では、誕生日を祝われることなどなかった。…ありがとう。",
+};
+function birthdayToday() {
+  const d = new Date(Date.now());
+  return HEROES.find(h => state.heroes[h.key] && BIRTHDAYS[h.key][0] === d.getMonth() + 1 && BIRTHDAYS[h.key][1] === d.getDate()) || null;
+}
+function birthdayKey(h) { return new Date(Date.now()).getFullYear() + "-" + h.key; }
+function birthdayCost() { return Math.ceil(Math.max(50, ratesPerSec().food * 3600)); }
+function celebrateBirthday() {
+  const h = birthdayToday();
+  if (!h || state.birthdays[birthdayKey(h)]) return;
+  const cost = birthdayCost();
+  if (state.res.food < cost) return;
+  state.res.food -= cost;
+  state.birthdays[birthdayKey(h)] = true;
+  giveHeroExp(50, "誕生日", h.key);
+  addLog("🎂 " + h.name + "の誕生日をお祝いした！ " + h.name + "「" + BIRTHDAY_THANKS[h.key] + "」（経験 +50）");
+  showBanner("🎂 " + h.name + " おめでとう！"); sfx("fanfare");
+  if (settings.fx) confetti(window.innerWidth / 2, window.innerHeight / 3, 50, 180);
+}
+// 次の誕生日まで何日か（今日なら0）
+function daysUntil(md) {
+  const now = new Date(Date.now()); now.setHours(0, 0, 0, 0);
+  let t = new Date(now.getFullYear(), md[0] - 1, md[1]);
+  if (t < now) t = new Date(now.getFullYear() + 1, md[0] - 1, md[1]);
+  return Math.round((t - now) / 86400000);
+}
+function renderBirthday() {
+  const h = birthdayToday();
+  if (!h) { htmlOf("birthday").value = ""; return; }
+  const done = state.birthdays[birthdayKey(h)], cost = birthdayCost();
+  htmlOf("birthday").value = `<div class="request quest-card">🎂 <b>今日は${h.name}の誕生日！</b>
+    ${done ? "<div>お祝いしました。" + h.name + "はとてもうれしそうです。</div>"
+      : `<div class="item-cost">ごちそう：🌾 食料 ${fmt(cost)}</div>
+         <div class="job-tools"><button id="bdayBtn" ${state.res.food >= cost ? "" : "disabled"}>ごちそうを届ける（経験 +50）</button></div>`}</div>`;
+}
+document.getElementById("birthday").addEventListener("click", e => {
+  if (!e.target.closest("#bdayBtn")) return;
+  celebrateBirthday(); render(); save();
+});
+
 function renderHeroes() {
   const n = Object.keys(state.heroes).length;
   document.getElementById("heroSummary").innerHTML = "<b>🙋 仲間 " + n + " / " + HEROES.length + "人</b>";
@@ -3970,7 +4030,7 @@ function renderHeroes() {
     const title = heroTitle(h);
     const eff = h.res ? `${h.effect} ×${(1 + h.per * lv).toFixed(2)}` : `${h.effect} ×${heroLootMult().toFixed(1)}`;
     return `<div class="hero"><b>${h.name}</b>（${h.role}）${title ? `<span class="badge">${title}</span>` : ""}
-      <div class="item-desc">Lv ${lv}${next ? `（次まで ${Math.ceil(next - exp)}）` : "（最大）"}　${eff}</div>
+      <div class="item-desc">Lv ${lv}${next ? `（次まで ${Math.ceil(next - exp)}）` : "（最大）"}　${eff}　🎂 ${BIRTHDAYS[h.key][0]}/${BIRTHDAYS[h.key][1]}${daysUntil(BIRTHDAYS[h.key]) === 0 ? "（今日！）" : daysUntil(BIRTHDAYS[h.key]) <= 7 ? "（あと" + daysUntil(BIRTHDAYS[h.key]) + "日）" : ""}</div>
       <div class="bar"><div style="width:${pct}%"></div></div></div>`;
   }).join("") + '<div class="ach">仲間は遠征（森+10・山+40・海+150）、依頼（+5）、イベント（+2）で経験を積みます。旅立っても一緒です</div>';
 }
@@ -4364,6 +4424,7 @@ function render() {
   renderAchievements();
   renderLegacy();
   renderWeekly();
+  renderBirthday();
   checkPaper();
   renderPapers();
   renderRiddle();
@@ -4525,6 +4586,7 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    Object.assign(s.birthdays, saved.birthdays);
     s.paperWeek = saved.paperWeek || "";
     if (Array.isArray(saved.papers)) s.papers = saved.papers;
     s.riddleAt = saved.riddleAt || 0;
