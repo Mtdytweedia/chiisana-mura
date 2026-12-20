@@ -64,6 +64,7 @@
   .map.night  { background: linear-gradient(#26324f 0 16%, #4b5a46 16% 100%); }
   #codexSummary { font-weight: bold; cursor: pointer; }
   .codex-h { font-size: 13px; margin: 10px 0 2px; color: #4f7a2e; }
+  .hero { padding: 6px 0; border-bottom: 1px dashed #d8cfbd; font-size: 13px; }
   .goal { background: #fffbe9; border: 1px solid #e2b33c; border-radius: 10px; padding: 8px 10px; margin: 8px 0 6px; font-size: 13px; }
   #event button {
     margin: 6px 0 0; text-align: center; font-weight: bold;
@@ -258,6 +259,9 @@
 
   <!-- ===== タブ2：村人 ===== -->
   <section class="tab" id="tab-people" hidden>
+    <h2>仲間たち</h2>
+    <div id="heroes" class="legacy"></div>
+
     <h2>依頼掲示板</h2>
     <div id="requests" class="legacy"></div>
 
@@ -379,7 +383,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "3.6"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "3.7"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -520,7 +524,8 @@ function newState() {
               goods: { bread: 0, tools: 0, cloth: 0 },
               souvenirs: {},      // 行事の記念品（転生しても残る）
               holidayGifts: {},
-              codex: {} };        // 図鑑（転生しても残る） // 受け取った行事のおくりもの（例："2026-xmas"） // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              codex: {},
+              heroes: {} };       // 仲間たち（例：{ hana: { exp: 12 } }、転生しても残る）        // 図鑑（転生しても残る） // 受け取った行事のおくりもの（例："2026-xmas"） // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -916,7 +921,7 @@ function ratesPerSec() {
     for (const k in b.produce) {
       const amount = b.produce[k] * n;
       // 増える量には倍率をかけ、減る量（市場の食料消費）にはかけない
-      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g * seasonMult(k) * jobMult(k) * landMult(k) * weatherMult(k) * holidayMult(k) : amount;
+      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g * seasonMult(k) * jobMult(k) * landMult(k) * weatherMult(k) * holidayMult(k) * heroMult(k) : amount;
     }
   });
   return rates;
@@ -949,7 +954,7 @@ function advance(sec) {
       // 市場の分だけ差し引いて計算し直す
       const mk = BUILDINGS.find(b => b.key === "market");
       const full = (mk.produce[k] || 0) * state.built.market *
-        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() * seasonMult(k) * jobMult(k) * landMult(k) * weatherMult(k) * holidayMult(k) : 1);
+        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() * seasonMult(k) * jobMult(k) * landMult(k) * weatherMult(k) * holidayMult(k) * heroMult(k) : 1);
       r = r - full + full * marketRatio;
     }
     const before = state.res[k];
@@ -1220,6 +1225,7 @@ document.getElementById("event").addEventListener("click", e => {
   const msg = currentEvent.ev.run();
   for (const k in state.res) earn(k, state.res[k] - before[k]);
   state.stats.events++;
+  giveHeroExp(2, "イベント");
   addLog("🎁 " + msg); sfx("coin");
   floatText(e.clientX, e.clientY, "ボーナス！");
   confetti(e.clientX, e.clientY, 40, 160);
@@ -1273,6 +1279,8 @@ const ACHIEVEMENTS = [
   { key: "souvenir3", name: "行事好き",       desc: "行事の記念品を3つ集める",   check: () => souvenirCount() >= 3 },
   { key: "codex50",   name: "物知り",         desc: "図鑑を50%うめる",          check: () => { const [a, b] = codexProgress(); return a / b >= 0.5; } },
   { key: "codex100",  name: "村の百科事典",   desc: "図鑑をすべてうめる",       check: () => { const [a, b] = codexProgress(); return a >= b; } },
+  { key: "hero5",     name: "にぎやかな仲間", desc: "仲間が5人そろう",          check: () => Object.keys(state.heroes).length >= 5 },
+  { key: "herolv10",  name: "伝説の仲間",     desc: "仲間のだれかがレベル10になる", check: () => HEROES.some(h => heroLevel(h.key) >= 10) },
   { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
 ];
 
@@ -1344,7 +1352,7 @@ function journey(landKey) {
   // 残すものを取っておく
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
-    souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex,
+    souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -1433,7 +1441,9 @@ function updateChatter() {
   nextChatterAt = Date.now() + CHATTER_INTERVAL_SEC * (0.7 + Math.random() * 0.6) * 1000 / SPEED;
   const hol = currentHoliday();
   const pool = hol ? CHATTER.concat([hol.talk, hol.talk, hol.talk]) : CHATTER; // 行事中は行事の話題が多め
-  const [who, text] = pool[Math.floor(Math.random() * pool.length)];
+  let [who, text] = pool[Math.floor(Math.random() * pool.length)];
+  const hc = Math.random() < 0.4 ? heroChatter() : null; // 4割くらいは仲間がしゃべる
+  if (hc) [who, text] = hc;
   const line = text.replace("{rank}", RANKS[state.rankIndex].name).replace("{house}", state.built.house);
   addLog("💬 " + who + "「" + line + "」");
 }
@@ -1575,12 +1585,14 @@ function claimExpedition() {
   if (!e || Date.now() < e.end) return;
   const ex = EXPEDITIONS.find(x => x.key === e.key);
   const loot = lootFor(ex.lootHours);
-  for (const k in loot) { state.res[k] += loot[k]; earn(k, loot[k]); }
+  for (const k in loot) { loot[k] *= heroLootMult(); state.res[k] += loot[k]; earn(k, loot[k]); } // ジンがいると増える
+  giveHeroExp({ forest: 10, mountain: 40, sea: 150 }[ex.key], "遠征");
   let msg = "🎒 遠征隊が帰ってきた！ " + Object.keys(loot).map(k =>
     RESOURCES.find(r => r.key === k).name + " +" + fmt(loot[k])).join("、");
   // 宝物の抽選（まだ持っていないものから）
   const notYet = TREASURES.filter(t => !state.treasures[t.key]);
-  if (notYet.length && Math.random() < ex.chance) {
+  const chance = ex.chance + (state.heroes.jin ? 0.02 * heroLevel("jin") : 0); // ジンのレベルで宝物が出やすく
+  if (notYet.length && Math.random() < chance) {
     const t = notYet[Math.floor(Math.random() * notYet.length)];
     state.treasures[t.key] = true;
     msg += "　さらに宝物「" + t.name + "」を見つけた！（生産 +3%）";
@@ -1798,6 +1810,7 @@ function deliverRequest(i) {
   }
   state.requests.splice(i, 1);
   state.stats.requests = (state.stats.requests || 0) + 1;
+  giveHeroExp(5, "依頼");
   addLog("📮 " + r.who + "の依頼を届けた。お礼に " + rewardText(r.reward) + "！");
   flash(); vibrate([20, 30, 40]);
 }
@@ -2232,6 +2245,99 @@ function renderCodex() {
   }).join("");
 }
 
+
+// =====================================================================
+//  仲間たち（名前つきの村人）
+//  村が育つと、個性のある仲間が1人ずつ村にやってきます（家の数で決まる）。
+//  仲間は遠征・依頼・イベントで経験を積んでレベルが上がり、
+//  レベルに応じて得意なことを助けてくれます。レベル5と10で称号がつきます。
+//  仲間は旅立っても一緒についてきます（消えない）。
+// =====================================================================
+const HEROES = [
+  { key: "hana", name: "ハナ", role: "農家の娘", join: 1, res: "food", per: 0.05, effect: "食料",
+    titles: ["", "畑の名人", "実りの女神"],
+    talk: ["今日も畑は元気だよ！", "新しい種、植えてみたんだ。", "みんながお腹いっぱいなら、それでいいの。"] },
+  { key: "goro", name: "ゴロウ", role: "木こり", join: 5, res: "wood", per: 0.05, effect: "木",
+    titles: ["", "森のゴロウ", "大樹の守り手"],
+    talk: ["おう、今日もいい木が倒れたぞ。", "切ったら植える。それが森のおきてだ。", "この斧とも長いつきあいだ。"] },
+  { key: "rili", name: "リリ", role: "商人の子", join: 15, res: "gold", per: 0.05, effect: "金貨",
+    titles: ["", "そろばん名人", "黄金の商い手"],
+    talk: ["安く買って高く売る、それが商売よ！", "金貨の音って、いい音よね。", "隣の町に新しいお店ができたって。"] },
+  { key: "mina", name: "ミナ", role: "見習い学者", join: 30, res: "knowledge", per: 0.08, effect: "知識",
+    titles: ["", "図書館の主", "大賢者"],
+    talk: ["この本、もう3回読んだの。", "星の動きには、きまりがあるみたい。", "知らないことが多いって、楽しいね。"] },
+  { key: "jin", name: "ジン", role: "旅の剣士", join: 60, res: null, per: 0.1, effect: "遠征の戦利品",
+    titles: ["", "歴戦の剣士", "伝説の冒険者"],
+    talk: ["次はどこへ行く？", "海の向こうには、まだ見ぬ宝がある。", "この村は、俺の帰る場所だ。"] },
+];
+const HERO_MAX_LV = 10;
+function heroLevel(key) {
+  const h = state.heroes[key];
+  if (!h) return 0;
+  // 必要な経験：Lv2に10、Lv3に40、Lv4に90…（10 × (Lv-1)^2）
+  return Math.min(HERO_MAX_LV, 1 + Math.floor(Math.sqrt(h.exp / 10)));
+}
+function heroTitle(hero) {
+  const lv = heroLevel(hero.key);
+  return lv >= 10 ? hero.titles[2] : lv >= 5 ? hero.titles[1] : "";
+}
+// 仲間の効果：資源の倍率
+function heroMult(resKey) {
+  let m = 1;
+  HEROES.forEach(h => { if (h.res === resKey && state.heroes[h.key]) m *= 1 + h.per * heroLevel(h.key); });
+  return m;
+}
+function heroLootMult() { return state.heroes.jin ? 1 + 0.1 * heroLevel("jin") : 1; }
+
+// 仲間が村に来たか調べる（家の数）
+function checkHeroes() {
+  HEROES.forEach(h => {
+    if (!state.heroes[h.key] && state.built.house >= h.join) {
+      state.heroes[h.key] = { exp: 0 };
+      addLog("🙋 " + h.role + "の「" + h.name + "」が村の仲間になった！（" + h.effect + "が得意）");
+      if (gameStarted) showBanner("🙋 " + h.name + "が仲間に！");
+    }
+  });
+}
+// 全員に経験をあげる
+function giveHeroExp(amount, reason) {
+  HEROES.forEach(h => {
+    const st = state.heroes[h.key];
+    if (!st) return;
+    const before = heroLevel(h.key);
+    st.exp += amount;
+    const after = heroLevel(h.key);
+    if (after > before) {
+      const title = heroTitle(h);
+      addLog("⬆ " + h.name + "がレベル" + after + "になった！" + (title && (after === 5 || after === 10) ? "　称号「" + title + "」を得た！" : ""));
+    }
+  });
+}
+// 仲間のひとこと（村人のひとことに混ざる）
+function heroChatter() {
+  const joined = HEROES.filter(h => state.heroes[h.key]);
+  if (!joined.length) return null;
+  const h = joined[Math.floor(Math.random() * joined.length)];
+  const lv = heroLevel(h.key);
+  const line = h.talk[Math.min(h.talk.length - 1, Math.floor((lv - 1) / 4))]; // レベルでセリフが変わる
+  const title = heroTitle(h);
+  return [(title ? title + "・" : "") + h.name, line];
+}
+function renderHeroes() {
+  htmlOf("heroes").value = HEROES.map(h => {
+    if (!state.heroes[h.key]) return `<div class="ach">🔒 ？？？（家が${h.join}軒になると、だれかがやってくる）</div>`;
+    const lv = heroLevel(h.key), exp = state.heroes[h.key].exp;
+    const next = lv >= HERO_MAX_LV ? null : 10 * lv * lv;
+    const prev = 10 * (lv - 1) * (lv - 1);
+    const pct = next ? Math.round((exp - prev) / (next - prev) * 100) : 100;
+    const title = heroTitle(h);
+    const eff = h.res ? `${h.effect} ×${(1 + h.per * lv).toFixed(2)}` : `${h.effect} ×${heroLootMult().toFixed(1)}`;
+    return `<div class="hero"><b>${h.name}</b>（${h.role}）${title ? `<span class="badge">${title}</span>` : ""}
+      <div class="item-desc">Lv ${lv}${next ? `（次まで ${Math.ceil(next - exp)}）` : "（最大）"}　${eff}</div>
+      <div class="bar"><div style="width:${pct}%"></div></div></div>`;
+  }).join("") + '<div class="ach">仲間は遠征（森+10・山+40・海+150）、依頼（+5）、イベント（+2）で経験を積みます。旅立っても一緒です</div>';
+}
+
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
   BUILDINGS.concat(UPGRADES).forEach(item => {
@@ -2486,6 +2592,7 @@ function render() {
   renderRequests();
   renderTrade();
   renderGoal();
+  renderHeroes();
   renderCodex();
   renderMap();
   renderGoods();
@@ -2626,6 +2733,7 @@ function load() {
     Object.assign(s.souvenirs, saved.souvenirs);
     Object.assign(s.holidayGifts, saved.holidayGifts);
     Object.assign(s.codex, saved.codex);
+    Object.assign(s.heroes, saved.heroes);
     s.nextRequestAt = saved.nextRequestAt || 0;
     // 万が一、数字が壊れていた（NaN や 無限大、保存で null になったもの）ら 0 に直す
     const fix = obj => { for (const k in obj) if (typeof obj[k] !== "number" || !isFinite(obj[k])) obj[k] = 0; };
@@ -2695,6 +2803,7 @@ setInterval(() => {
   checkWeather();
   checkHoliday();
   updateCodex();
+  checkHeroes();
   checkNewThings();
   render();
 }, 200);
