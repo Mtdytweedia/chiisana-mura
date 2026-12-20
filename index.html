@@ -229,6 +229,10 @@
   .album-page { border-bottom: 1px dashed #d8cfbd; padding: 6px 0; }
   .album-pic { font-size: 20px; letter-spacing: 1px; background: #eef5e4; border-radius: 8px; padding: 4px 6px; margin: 4px 0; word-break: break-all; }
   .request.quest-card { border: 2px solid #b9a37a; border-radius: 8px; background: #fffaf0; padding: 6px 8px; margin-bottom: 6px; }
+  .decor { margin-top: 6px; }
+  .decor-row { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+  .decor-row button { width: auto; margin: 0; font-size: 13px; padding: 6px 8px; background: #fff1c2; border: 1px solid #e2c77a; }
+  .decor-own { font-size: 13px; padding: 6px 4px; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
   /* 説明をかくす（設定「カードを小さく」） */
@@ -260,6 +264,7 @@
     <details id="mapBox" class="legacy" open>
       <summary><b>🗺 村の様子</b></summary>
       <div id="villageMap"></div>
+      <div id="decor"></div>
     </details>
     <!-- タップで集めるボタン -->
     <div class="tap-row">
@@ -445,6 +450,8 @@
       <p>夜（20時〜翌4時）に開いていると、イベントで流れ星が出ることがあります。タップして願いごとを1つ選べます。</p>
       <h3>🏛 村の歩み</h3>
       <p>記録タブに、格が上がった・旅立った等の節目を日時つきで残す年表と、今月のまとめがあります。</p>
+      <h3>🎀 季節の飾り</h3>
+      <p>市場を建てると、建物タブの「村の様子」の下で、その季節だけの飾りを金貨で買えます（季節ごとに3つ、全12種）。1つにつき生産+1%、旅立っても残り、その季節になると見取り図にかざられます。</p>
       <h3>📖 村人の物語</h3>
       <p>家を3軒建てると、依頼掲示板の上に村人からの相談（物語）が出ます。段階ごとに資源を届けて最後までいくと、1時間 生産×2 と、村の見取り図に記念の絵が加わります。</p>
       <h3>🌸 季節の依頼</h3>
@@ -671,6 +678,7 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              decor: {},          // 季節の飾り（転生しても残る）
               quest: null,        // 進行中の物語（例：{ key: "pup", step: 1, res: "food", amount: 300 }、転生しても続く）
               questsDone: {},     // 完結した物語（転生しても残る）
               runStart: Date.now(), // この村を始めた時刻（旅立つと新しくなる）
@@ -795,6 +803,7 @@ function globalMult() {
   m *= 1 + SOUVENIR_BONUS * souvenirCount();                     // 記念品1つにつき +2%
   m *= 1 + WEEKLY_MEDAL_BONUS * (state.stats.weeklyMedals || 0); // 週の勲章1つにつき +1%
   m *= 1 + CURIO_BONUS * curioCount();                            // 珍品1つにつき +1%
+  m *= 1 + DECOR_BONUS * decorCount();                            // 季節の飾り1つにつき +1%
   if (boostActive()) m *= state.boost.mult; // イベント「豊作の祭り」中
   return m;
 }
@@ -1814,6 +1823,7 @@ const ACHIEVEMENTS = [
   { key: "renovate1", name: "村の大工事",     desc: "建物を改築する",            check: () => Object.keys(state.renovated).length >= 1 },
   { key: "quest1",    name: "村の語り部",     desc: "物語を1つ完結させる",       check: () => Object.keys(state.questsDone).length >= 1 },
   { key: "questall",  name: "物語の村",       desc: "物語をすべて完結させる",     check: () => QUESTS.every(q => state.questsDone[q.key]) },
+  { key: "decor12",   name: "四季の村",       desc: "季節の飾りを12種類すべて集める", check: () => decorCount() >= DECORS.length },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -1903,7 +1913,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2796,6 +2806,56 @@ function deliverRequest(i) {
 }
 
 // ---------------------------------------------------------------------
+//  季節の飾り：その季節のあいだだけ買える飾り（季節ごとに3つ、全12種）。
+//  買った飾りは、その季節になると村の見取り図にかざられます。
+//  1つにつき生産 +1%（ずっと残る、旅立っても残る）。市場を建てると買えます。
+// ---------------------------------------------------------------------
+const DECOR_BONUS = 0.01;
+const DECORS = [
+  { key: "koinobori", season: "spring", emoji: "🎏", name: "こいのぼり" },
+  { key: "hanami",    season: "spring", emoji: "🍡", name: "花見だんご" },
+  { key: "tulip",     season: "spring", emoji: "🌷", name: "チューリップの花壇" },
+  { key: "furin",     season: "summer", emoji: "🎐", name: "風鈴" },
+  { key: "sunflower", season: "summer", emoji: "🌻", name: "ひまわり畑" },
+  { key: "watermelon",season: "summer", emoji: "🍉", name: "井戸で冷やしたスイカ" },
+  { key: "scarecrow", season: "autumn", emoji: "🎃", name: "かぼちゃのかかし" },
+  { key: "moon",      season: "autumn", emoji: "🎑", name: "お月見かざり" },
+  { key: "chestnut",  season: "autumn", emoji: "🌰", name: "焼き栗の屋台" },
+  { key: "snowman",   season: "winter", emoji: "⛄", name: "雪だるま" },
+  { key: "kamakura",  season: "winter", emoji: "🏔️", name: "かまくら" },
+  { key: "lantern",   season: "winter", emoji: "🏮", name: "雪見ちょうちん" },
+];
+function decorCount() { return Object.keys(state.decor || {}).length; }
+// 値段：金貨（今の生産30分ぶん × (1 + 持っている数×0.5)、最低200）
+function decorCost() { return Math.ceil(Math.max(200, ratesPerSec().gold * 1800) * (1 + decorCount() * 0.5)); }
+function buyDecor(key) {
+  const d = DECORS.find(x => x.key === key);
+  if (!d || state.decor[key] || d.season !== currentSeason().key) return; // 季節ちがいは買えない
+  const cost = decorCost();
+  if (state.res.gold < cost) return;
+  state.res.gold -= cost;
+  state.decor[key] = true;
+  addLog("🎀 季節の飾り「" + d.emoji + " " + d.name + "」をかざった！（生産 +1%）");
+  sfx("upgrade"); flash();
+}
+function renderDecor() {
+  if (state.built.market < 1) { htmlOf("decor").value = ""; return; }
+  const se = currentSeason();
+  const cost = decorCost();
+  const list = DECORS.filter(d => d.season === se.key).map(d => state.decor[d.key]
+    ? `<span class="decor-own">${d.emoji} ${d.name} ✅</span>`
+    : `<button data-decor="${d.key}" ${state.res.gold >= cost ? "" : "disabled"}>${d.emoji} ${d.name}</button>`).join("");
+  htmlOf("decor").value = `<div class="decor"><div class="item-title">🎀 ${se.name}の飾り（季節のあいだだけ買える）</div>
+    <div class="decor-row">${list}</div>
+    <div class="item-desc">値段：🪙 ${fmt(cost)}　集めた飾り ${decorCount()}/${DECORS.length}（生産 +${decorCount()}%）</div></div>`;
+}
+document.getElementById("decor").addEventListener("click", e => {
+  const b = e.target.closest("button[data-decor]");
+  if (!b) return;
+  buyDecor(b.dataset.decor); render(); save();
+});
+
+// ---------------------------------------------------------------------
 //  連続クエスト：村人の小さな物語。段階ごとに資源を届けて、最後までいくとごほうび。
 //  1つずつ順番に進みます（家を3軒建てると最初の物語が始まる）。旅立っても続きから。
 //  need: [資源, 生産の何分ぶん]  map: クリアすると村の見取り図に出る絵文字
@@ -3400,7 +3460,8 @@ function renderMap() {
   if (Object.keys(state.renovated || {}).length) tiles.push("🏯");          // 改築した建物
   if (state.fest && state.fest.held) tiles.push("🎪");                      // 今週の大祭をひらいた
   if (pondUnlocked()) tiles.push("🎣");
-  QUESTS.forEach(q => { if (state.questsDone[q.key]) tiles.push(q.map); }); // 完結した物語の記念                                     // 釣り池
+  QUESTS.forEach(q => { if (state.questsDone[q.key]) tiles.push(q.map); }); // 完結した物語の記念
+  DECORS.forEach(d => { if (state.decor[d.key] && d.season === se) tiles.unshift(d.emoji); }); // 今の季節の飾り（目立つ位置に）                                     // 釣り池
   if (state.caravan && state.built.market > 0) tiles.push("🐪");            // キャラバンが来ている
   ANIMALS.forEach(a => {                                                    // 牧場の動物（5匹以上なら2マス）
     const n = state.animals[a.key] || 0;
@@ -4085,6 +4146,7 @@ function render() {
   renderAchievements();
   renderLegacy();
   renderWeekly();
+  renderDecor();
   renderQuest();
   renderAlbum();
   renderRenovate();
@@ -4238,6 +4300,7 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    Object.assign(s.decor, saved.decor);
     s.quest = saved.quest || null;
     Object.assign(s.questsDone, saved.questsDone);
     s.runStart = saved.runStart || saved.lastTime || Date.now();
