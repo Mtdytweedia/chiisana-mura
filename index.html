@@ -112,6 +112,7 @@
   #requests button:first-child:not(:disabled) { background: #6b8e4e; color: #fff; font-weight: bold; }
   #monument button { background: #f5f1e8; margin-top: 6px; }
   .stat-row { display: flex; justify-content: space-between; font-size: 13px; padding: 3px 0; border-bottom: 1px dotted #e8e0cf; }
+  #omikuji button { background: #fbeaea; margin-top: 6px; }
   #research button { background: #f5f1e8; }
   #expedition button:not(.journey) { background: #f5f1e8; }
   .job-row { display: grid; grid-template-columns: 1fr 44px 44px; gap: 6px; align-items: center; margin-top: 6px; }
@@ -259,6 +260,9 @@
 
   <!-- ===== タブ2：村人 ===== -->
   <section class="tab" id="tab-people" hidden>
+    <h2>おみくじ</h2>
+    <div id="omikuji" class="legacy"></div>
+
     <h2>仲間たち</h2>
     <div id="heroes" class="legacy"></div>
 
@@ -383,7 +387,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "3.7"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "3.8"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -525,7 +529,8 @@ function newState() {
               souvenirs: {},      // 行事の記念品（転生しても残る）
               holidayGifts: {},
               codex: {},
-              heroes: {} };       // 仲間たち（例：{ hana: { exp: 12 } }、転生しても残る）        // 図鑑（転生しても残る） // 受け取った行事のおくりもの（例："2026-xmas"） // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              heroes: {},
+              omikujiAt: 0, lastOmikuji: "" }; // おみくじを最後に引いた時刻と結果       // 仲間たち（例：{ hana: { exp: 12 } }、転生しても残る）        // 図鑑（転生しても残る） // 受け取った行事のおくりもの（例："2026-xmas"） // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -1281,6 +1286,7 @@ const ACHIEVEMENTS = [
   { key: "codex100",  name: "村の百科事典",   desc: "図鑑をすべてうめる",       check: () => { const [a, b] = codexProgress(); return a >= b; } },
   { key: "hero5",     name: "にぎやかな仲間", desc: "仲間が5人そろう",          check: () => Object.keys(state.heroes).length >= 5 },
   { key: "herolv10",  name: "伝説の仲間",     desc: "仲間のだれかがレベル10になる", check: () => HEROES.some(h => heroLevel(h.key) >= 10) },
+  { key: "daikichi3", name: "強運の持ち主",   desc: "おみくじで大吉を3回引く",   check: () => (state.stats.daikichi || 0) >= 3 },
   { key: "boostbuild",name: "祭りの勢い",     desc: "祭りの最中に建物を10建てる", check: () => (state.stats.festivalBuilds || 0) >= 10 },
 ];
 
@@ -2037,6 +2043,7 @@ function renderStats() {
     ["受け取ったイベント", st.events + "回"],
     ["届けた依頼", (st.requests || 0) + "件"],
     ["遠征", (st.expeditions || 0) + "回"],
+    ["おみくじ", (st.omikuji || 0) + "回（大吉 " + (st.daikichi || 0) + "回）"],
     ["旅立ち", state.legacy.journeys + "回"],
     ["宝物", Object.keys(state.treasures).length + " / " + TREASURES.length],
     ["行事の記念品", souvenirCount() + " / " + HOLIDAYS.length + "（" + (Object.keys(state.souvenirs).map(k => HOLIDAYS.find(h => h.key === k).souvenir).join(" ") || "まだない") + "）"],
@@ -2338,6 +2345,68 @@ function renderHeroes() {
   }).join("") + '<div class="ach">仲間は遠征（森+10・山+40・海+150）、依頼（+5）、イベント（+2）で経験を積みます。旅立っても一緒です</div>';
 }
 
+
+// =====================================================================
+//  おみくじ（2時間に1回の運だめし）
+//  市場を建てると引けます。代金は「金貨の生産の5分ぶん」（少なくとも金貨10枚）。
+//  結果によって、資源や祭り（生産アップ）がもらえます。
+// =====================================================================
+const OMIKUJI_COOLDOWN_MIN = 120;
+const OMIKUJI = [
+  { name: "大吉", weight: 8,  text: "願いごと、かなう。", reward: "boost", mult: 3, min: 10 },
+  { name: "中吉", weight: 20, text: "商売、うまくいく。", reward: "loot", hours: 0.5 },
+  { name: "小吉", weight: 27, text: "待ち人、来る。",     reward: "loot", hours: 0.25 },
+  { name: "吉",   weight: 30, text: "急がば回れ。",       reward: "loot", hours: 0.1 },
+  { name: "凶",   weight: 15, text: "足元に気をつけよ。（でも、いいことはこれから）", reward: "none" },
+];
+function omikujiCost() { return Math.max(10, Math.ceil(ratesPerSec().gold * 300)); }
+function omikujiReadyIn() {
+  return Math.max(0, ((state.omikujiAt || 0) + OMIKUJI_COOLDOWN_MIN * 60000 / SPEED - Date.now()) / 1000);
+}
+function drawOmikuji() {
+  if (state.built.market < 1 || omikujiReadyIn() > 0) return;
+  const cost = omikujiCost();
+  if (state.res.gold < cost) return;
+  state.res.gold -= cost;
+  state.omikujiAt = Date.now();
+  const total = OMIKUJI.reduce((a, o) => a + o.weight, 0);
+  let r = Math.random() * total, o = OMIKUJI[0];
+  for (const x of OMIKUJI) { if ((r -= x.weight) < 0) { o = x; break; } }
+  let got = "";
+  if (o.reward === "boost") {
+    const base = boostActive() ? state.boost.until : Date.now();
+    state.boost = { until: base + o.min * 60000, mult: o.mult };
+    got = "🎆 生産 ×" + o.mult + " を" + o.min + "分！";
+    showBanner("⛩ 大吉！");
+  } else if (o.reward === "loot") {
+    const loot = lootFor(o.hours);
+    for (const k in loot) { state.res[k] += loot[k]; earn(k, loot[k]); }
+    got = Object.keys(loot).map(k => RESOURCES.find(x => x.key === k).name + " +" + fmt(loot[k])).join("、");
+  }
+  state.stats.omikuji = (state.stats.omikuji || 0) + 1;
+  if (o.name === "大吉") state.stats.daikichi = (state.stats.daikichi || 0) + 1;
+  state.lastOmikuji = o.name + "：" + o.text + (got ? "　" + got : "");
+  addLog("⛩ おみくじは【" + o.name + "】" + o.text + (got ? "　" + got : ""));
+  sfx(o.name === "凶" ? "tap" : "coin");
+  vibrate(o.name === "大吉" ? [40, 40, 80] : 20);
+}
+function renderOmikuji() {
+  if (state.built.market < 1) { htmlOf("omikuji").value = '<div class="item-desc">🔒 市場を建てると、おみくじが引けます</div>'; return; }
+  const wait = omikujiReadyIn(), cost = omikujiCost();
+  const last = state.lastOmikuji ? `<div class="item-desc">前回：${state.lastOmikuji}</div>` : "";
+  htmlOf("omikuji").value = (wait > 0
+    ? `<div>次に引けるまで あと ${timeText(wait)}</div>`
+    : `<button id="omikujiBtn" ${state.res.gold >= cost ? "" : "disabled"}>
+        <div class="item-title">⛩ おみくじを引く</div>
+        <div class="item-cost">🪙 金貨 ${fmt(cost)}</div></button>`) + last +
+    '<div class="ach">大吉・中吉・小吉・吉・凶。大吉なら生産 ×3 を10分！ 2時間に1回引けます</div>';
+}
+document.getElementById("omikuji").addEventListener("click", e => {
+  if (!e.target.closest("#omikujiBtn")) return;
+  drawOmikuji();
+  checkNewThings(); render(); save();
+});
+
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
   BUILDINGS.concat(UPGRADES).forEach(item => {
@@ -2592,6 +2661,7 @@ function render() {
   renderRequests();
   renderTrade();
   renderGoal();
+  renderOmikuji();
   renderHeroes();
   renderCodex();
   renderMap();
@@ -2734,6 +2804,8 @@ function load() {
     Object.assign(s.holidayGifts, saved.holidayGifts);
     Object.assign(s.codex, saved.codex);
     Object.assign(s.heroes, saved.heroes);
+    s.omikujiAt = saved.omikujiAt || 0;
+    s.lastOmikuji = saved.lastOmikuji || "";
     s.nextRequestAt = saved.nextRequestAt || 0;
     // 万が一、数字が壊れていた（NaN や 無限大、保存で null になったもの）ら 0 に直す
     const fix = obj => { for (const k in obj) if (typeof obj[k] !== "number" || !isFinite(obj[k])) obj[k] = 0; };
