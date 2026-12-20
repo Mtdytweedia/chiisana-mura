@@ -228,6 +228,7 @@
   .todo-st { font-size: 12px; color: #6b5a40; }
   .album-page { border-bottom: 1px dashed #d8cfbd; padding: 6px 0; }
   .album-pic { font-size: 20px; letter-spacing: 1px; background: #eef5e4; border-radius: 8px; padding: 4px 6px; margin: 4px 0; word-break: break-all; }
+  .request.quest-card { border: 2px solid #b9a37a; border-radius: 8px; background: #fffaf0; padding: 6px 8px; margin-bottom: 6px; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
   /* 説明をかくす（設定「カードを小さく」） */
@@ -324,6 +325,7 @@
     <div id="expedition" class="legacy"></div>
 
     <h2 id="p-req">依頼掲示板</h2>
+    <div id="quest" class="legacy"></div>
     <div id="requests" class="legacy"></div>
 
     <h2 id="p-pond">🎣 釣り池</h2>
@@ -443,6 +445,8 @@
       <p>夜（20時〜翌4時）に開いていると、イベントで流れ星が出ることがあります。タップして願いごとを1つ選べます。</p>
       <h3>🏛 村の歩み</h3>
       <p>記録タブに、格が上がった・旅立った等の節目を日時つきで残す年表と、今月のまとめがあります。</p>
+      <h3>📖 村人の物語</h3>
+      <p>家を3軒建てると、依頼掲示板の上に村人からの相談（物語）が出ます。段階ごとに資源を届けて最後までいくと、1時間 生産×2 と、村の見取り図に記念の絵が加わります。</p>
       <h3>🌸 季節の依頼</h3>
       <p>季節（6時間）ごとに1つだけ、特別な依頼が掲示板の一番上に出ます。届けると知識と仲間の経験がもらえます。</p>
       <h3>🔬 研究と⚖交易</h3>
@@ -667,6 +671,8 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              quest: null,        // 進行中の物語（例：{ key: "pup", step: 1, res: "food", amount: 300 }、転生しても続く）
+              questsDone: {},     // 完結した物語（転生しても残る）
               runStart: Date.now(), // この村を始めた時刻（旅立つと新しくなる）
               album: [],          // 村の記念アルバム（旅立つたびに1ページ、転生しても残る）
               renovated: {},      // 改築した建物（転生でリセット）
@@ -1806,6 +1812,8 @@ const ACHIEVEMENTS = [
   { key: "talk20",    name: "聞き上手",       desc: "仲間と20回おしゃべりする",  check: () => (state.stats.talks || 0) >= 20 },
   { key: "fest1",     name: "お祭り村",       desc: "大祭をひらく",              check: () => (state.stats.fests || 0) >= 1 },
   { key: "renovate1", name: "村の大工事",     desc: "建物を改築する",            check: () => Object.keys(state.renovated).length >= 1 },
+  { key: "quest1",    name: "村の語り部",     desc: "物語を1つ完結させる",       check: () => Object.keys(state.questsDone).length >= 1 },
+  { key: "questall",  name: "物語の村",       desc: "物語をすべて完結させる",     check: () => QUESTS.every(q => state.questsDone[q.key]) },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -1895,7 +1903,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2301,7 +2309,7 @@ function chronicleNote(text) {
   if (!state || !state.chronicle) return;
   const big = text.startsWith("🎉") || text.startsWith("🗺") || text.startsWith("🗿") || text.startsWith("🎖") ||
     text.includes("はじめての「お城」") || text.includes("はじめての「大聖堂」") || text.includes("★5") ||
-    text.startsWith("🏯") || text.includes("珍品の棚 12/") || text.includes("池のぬし") || text.startsWith("🎊 第");
+    text.startsWith("🏯") || text.startsWith("🎉📖") || text.includes("珍品の棚 12/") || text.includes("池のぬし") || text.startsWith("🎊 第");
   if (!big) return;
   state.chronicle.push({ t: Date.now(), text: text.replace(/<[^>]*>/g, "").slice(0, 80) });
   if (state.chronicle.length > CHRONICLE_MAX) state.chronicle.shift();
@@ -2556,7 +2564,7 @@ function renderDots() {
   const expReady = state.expedition && Date.now() >= state.expedition.end;
   const expIdle = !state.expedition && villagersFree() >= 2;
   const sr = state.seasonReq;
-  const reqOk = state.requests.some(r => state.res[r.key] >= r.amount) || (sr && !sr.done && state.res[sr.key] >= sr.amount);
+  const reqOk = state.requests.some(r => state.res[r.key] >= r.amount) || (sr && !sr.done && state.res[sr.key] >= sr.amount) || questReady();
   const concertOk = concertUnlocked() && concertWait() <= 0 && !concert; // 音楽会が開ける
   const talkOk = Object.keys(state.heroes).length > 0 && talkWait() <= 0;   // 仲間が話したがっている
   const pondOk = pondUnlocked() && pondStock() >= POND_MAX;            // 釣り池がいっぱい
@@ -2786,6 +2794,92 @@ function deliverRequest(i) {
   addLog("📮 " + r.who + "の依頼を届けた。お礼に " + rewardText(r.reward) + "！");
   flash(); vibrate([20, 30, 40]);
 }
+
+// ---------------------------------------------------------------------
+//  連続クエスト：村人の小さな物語。段階ごとに資源を届けて、最後までいくとごほうび。
+//  1つずつ順番に進みます（家を3軒建てると最初の物語が始まる）。旅立っても続きから。
+//  need: [資源, 生産の何分ぶん]  map: クリアすると村の見取り図に出る絵文字
+// ---------------------------------------------------------------------
+const QUESTS = [
+  { key: "pup", title: "🐕 迷子の子犬", who: "子どもたち", map: "🐕", steps: [
+      { text: "村はずれで子犬がふるえている。まずは小屋をつくってあげよう。", need: ["wood", 10] },
+      { text: "子犬はおなかぺこぺこ。ごはんをあげよう。", need: ["food", 15] },
+      { text: "元気になった子犬が、首輪をほしそうにしている。", need: ["gold", 15] },
+      { text: "子犬が村の番犬になった！ みんなで記念の石碑を立てよう。", need: ["stone", 30] },
+    ] },
+  { key: "wedding", title: "💒 パン屋の娘の結婚式", who: "パン屋", map: "💒", steps: [
+      { text: "パン屋の娘が結婚することに！ 式場をかざる木材がいる。", need: ["wood", 20] },
+      { text: "ウェディングケーキを焼くための食料を。", need: ["food", 30] },
+      { text: "遠くの親せきに手紙を書きたい。知識を少し分けて。", need: ["knowledge", 30] },
+      { text: "花嫁衣装の仕立て代を手伝ってあげよう。", need: ["gold", 30] },
+      { text: "式場の石だたみを整えれば、準備完了！", need: ["stone", 45] },
+    ] },
+  { key: "tower", title: "🔭 おじいさんの星見台", who: "村一番のおじいさん", map: "🔭", steps: [
+      { text: "「死ぬ前に、星をもっと近くで見たいのう」 石の土台をつくろう。", need: ["stone", 40] },
+      { text: "はしごと床に、たくさんの木がいる。", need: ["wood", 60] },
+      { text: "遠めがねのレンズを、旅の商人から買おう。", need: ["gold", 60] },
+      { text: "星の地図をつくるには、知識が必要だ。", need: ["knowledge", 60] },
+    ] },
+];
+const QUEST_BOOST_MIN = 60;
+function questUnlocked() { return state.built.house >= 3; }
+// 次に始める物語を用意する（全部終わっていたら null）
+function checkQuest() {
+  if (!questUnlocked() || (state.quest && state.quest.key)) return;
+  const next = QUESTS.find(q => !state.questsDone[q.key]);
+  if (!next) { state.quest = null; return; }
+  startQuestStep(next, 0);
+  if (gameStarted) addLog("📖 " + next.who + "から相談があった。物語「" + next.title + "」がはじまる。（村人タブ）");
+}
+// 段階を始める：必要な量は、そのときの生産で決める（作れない資源なら木で代用）
+function startQuestStep(q, step) {
+  const [res0, mins] = q.steps[step].need;
+  const rates = ratesPerSec();
+  const res = rates[res0] > 0 ? res0 : "wood";
+  state.quest = { key: q.key, step, res, amount: Math.ceil(Math.max(20, (rates[res] || 0) * mins * 60)) };
+}
+function deliverQuest() {
+  const st = state.quest;
+  if (!st || state.res[st.res] < st.amount) return;
+  const q = QUESTS.find(x => x.key === st.key);
+  state.res[st.res] -= st.amount;
+  giveHeroExp(5, "物語");
+  if (st.step + 1 < q.steps.length) {
+    addLog("📖「" + q.title + "」" + (st.step + 1) + "/" + q.steps.length + " を届けた。");
+    startQuestStep(q, st.step + 1);
+  } else {
+    state.questsDone[q.key] = true;
+    state.quest = null;
+    addBoost(2, QUEST_BOOST_MIN * 60 * 1000);
+    addLog("🎉📖 物語「" + q.title + "」が完結した！ 村に" + q.map + "が加わった。ごほうびに1時間 生産×2！");
+    showBanner("📖 " + q.title + " 完結！"); sfx("fanfare"); flash();
+  }
+  sfx("build"); vibrate(20);
+}
+function questReady() { return !!state.quest && state.res[state.quest.res] >= state.quest.amount; }
+function renderQuest() {
+  checkQuest();
+  const st = state.quest;
+  const done = QUESTS.filter(q => state.questsDone[q.key]).length;
+  if (!st) {
+    htmlOf("quest").value = !questUnlocked() ? '<div class="item-desc">🔒 家を3軒建てると、村人から相談がくるようになります</div>'
+      : `<div class="item-desc">📖 今は相談ごとはありません（物語 ${done}/${QUESTS.length} 完結）</div>`;
+    return;
+  }
+  const q = QUESTS.find(x => x.key === st.key), stepDef = q.steps[st.step];
+  const ok = state.res[st.res] >= st.amount;
+  htmlOf("quest").value = `<div class="request quest-card">
+    <div><b>📖 ${q.title}</b>（${st.step + 1}/${q.steps.length}）　<span class="item-desc">${q.who}より</span></div>
+    <div class="bar"><div style="width:${Math.round(st.step / q.steps.length * 100)}%"></div></div>
+    <div>${stepDef.text}</div>
+    <div class="item-cost">届ける：${resName(st.res)} ${fmt(st.amount)}${ok ? "" : `（あと ${fmt(st.amount - state.res[st.res])}）`}</div>
+    <div class="job-tools"><button id="questBtn" ${ok ? "" : "disabled"}>届ける</button></div>
+    <div class="item-desc">最後まで届けると、1時間 生産×2 と村に${q.map}が加わります</div></div>`;
+}
+document.getElementById("quest").addEventListener("click", e => {
+  if (!e.target.closest("#questBtn")) return;
+  deliverQuest(); render(); save();
+});
 
 // ---------------------------------------------------------------------
 //  季節の依頼：季節（6時間）ごとに1つだけ出る、特別な依頼。
@@ -3305,7 +3399,8 @@ function renderMap() {
   if (hol && hol.key === "shogatsu") tiles.push("🎍");
   if (Object.keys(state.renovated || {}).length) tiles.push("🏯");          // 改築した建物
   if (state.fest && state.fest.held) tiles.push("🎪");                      // 今週の大祭をひらいた
-  if (pondUnlocked()) tiles.push("🎣");                                     // 釣り池
+  if (pondUnlocked()) tiles.push("🎣");
+  QUESTS.forEach(q => { if (state.questsDone[q.key]) tiles.push(q.map); }); // 完結した物語の記念                                     // 釣り池
   if (state.caravan && state.built.market > 0) tiles.push("🐪");            // キャラバンが来ている
   ANIMALS.forEach(a => {                                                    // 牧場の動物（5匹以上なら2マス）
     const n = state.animals[a.key] || 0;
@@ -3458,7 +3553,7 @@ function todoItems() {
   // 依頼（季節の依頼もふくむ）
   const okReq = state.requests.filter(r => state.res[r.key] >= r.amount).length;
   const sr = state.seasonReq, srOk = sr && !sr.done && state.res[sr.key] >= sr.amount;
-  items.push({ name: "📮 依頼", goto: "p-req", ready: okReq > 0 || !!srOk,
+  items.push({ name: "📮 依頼", goto: "p-req", ready: okReq > 0 || !!srOk || questReady(),
     text: (okReq + (srOk ? 1 : 0)) > 0 ? "届けられる " + (okReq + (srOk ? 1 : 0)) + "件" : state.requests.length + "件 受付中" });
   if (pondUnlocked()) {
     const n = pondStock();
@@ -3990,6 +4085,7 @@ function render() {
   renderAchievements();
   renderLegacy();
   renderWeekly();
+  renderQuest();
   renderAlbum();
   renderRenovate();
   renderFest();
@@ -4142,6 +4238,8 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    s.quest = saved.quest || null;
+    Object.assign(s.questsDone, saved.questsDone);
     s.runStart = saved.runStart || saved.lastTime || Date.now();
     if (Array.isArray(saved.album)) s.album = saved.album;
     Object.assign(s.renovated, saved.renovated);
