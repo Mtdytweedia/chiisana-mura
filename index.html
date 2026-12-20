@@ -86,6 +86,8 @@
   .welcome-title { font-size: 20px; font-weight: bold; margin-bottom: 8px; }
   .welcome-card p { margin: 4px 0; }
   #nameInput { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #d8cfbd; min-width: 0; }
+  .guide h3 { font-size: 14px; margin: 12px 0 2px; color: #4f7a2e; }
+  .guide p { font-size: 13px; margin: 2px 0; line-height: 1.6; }
   textarea { width: 100%; box-sizing: border-box; font-size: 11px; border-radius: 8px; border: 1px solid #d8cfbd;
              padding: 6px; margin: 6px 0; }
   .request { border-bottom: 1px dashed #d8cfbd; padding: 6px 0 8px; }
@@ -275,6 +277,30 @@
       <button id="nameBtn">名前を付ける</button>
     </div>
 
+    <h2>遊び方ガイド</h2>
+    <details class="legacy guide">
+      <summary><b>📖 遊び方ガイドを読む</b></summary>
+      <h3>基本</h3>
+      <p>木や石を集めて建物を建てると、資源が自動で増えます。建物は買うたびに値段が上がります。⭐おすすめは「貯まるまでの時間＋元が取れるまでの時間」が一番短いものです。「×10」「最大」でまとめ買いもできます。</p>
+      <h3>留守の間</h3>
+      <p>閉じていても最大12時間ぶん進みます（倉庫で最大48時間）。5分以上たってから開くと「おかえり画面」が出ます。</p>
+      <h3>季節と天気</h3>
+      <p>スマホの時計に合わせて6時間ごとに季節が、30分ごとに天気が変わり、増えやすい資源が変わります。画面の上に表示されます。</p>
+      <h3>👥 村人</h3>
+      <p>家1軒につき村人が2人増えます。仕事に割り振るとその資源が増えます。季節が変わったら「おまかせ」を押し直すのがおすすめ。のんびり中の村人は遠征に出せます。</p>
+      <h3>🎒 遠征と宝物</h3>
+      <p>村人を30分〜8時間の遠征に送ると、戦利品と、ときどき宝物（1つで生産+3%、ずっと残る）を持ち帰ります。寝る前に送り出すと朝に帰ってきます。</p>
+      <h3>📮 依頼と🎁イベント</h3>
+      <p>依頼は20分に1件、最大3件たまります。届けるとお礼がもらえます。開いている間は、ときどき金色のボタン（イベント）が出るので、30秒以内にタップ。</p>
+      <h3>🔬 研究と⚖交易</h3>
+      <p>図書館（家10軒で登場）で知識を集め、技術を研究できます。市場を建てると交易所で資源を交換できます。</p>
+      <h3>🗿 記念碑と🧭旅立ち</h3>
+      <p>お城を建てると記念碑の工事と「旅立ち」ができます。旅立つと村は最初からになりますが、伝承ポイント（1点で生産+10%）がもらえ、次の村はずっと速く育ちます。土地を選ぶと得意な資源が変わります。実績・宝物・伝承は旅立っても残ります。</p>
+      <h3>困ったとき</h3>
+      <p>表示がおかしいときは、ページを下に引っぱって再読み込み。データが心配なときは「セーブのバックアップ」で書き出しておくと安心です。</p>
+      <button class="small-btn" id="introBtn">はじめの案内をもう一度見る</button>
+    </details>
+
     <h2>セーブのバックアップ</h2>
     <div class="item-desc">機種変更やデータ消去に備えて、セーブを文字の列として書き出せます。メモ帳などに貼って保管してください。</div>
     <textarea id="backupText" rows="4" placeholder="ここに書き出したセーブが出ます。読み込むときは、ここに貼り付けてください。"></textarea>
@@ -301,7 +327,7 @@
 <!-- おかえり画面（留守の後に開いたとき） -->
 <div class="welcome" id="welcome" hidden>
   <div class="welcome-card">
-    <div class="welcome-title">🌙 おかえりなさい</div>
+    <div class="welcome-title" id="welcomeTitle">🌙 おかえりなさい</div>
     <div id="welcomeBody"></div>
     <button id="welcomeOk" class="journey">村へもどる</button>
   </div>
@@ -321,7 +347,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "2.7"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "2.8"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -474,13 +500,15 @@ function buildingCost(b) {
 }
 
 // 建物を count 個まとめて買うときの合計の値段
+// 値段は買うたびに growth 倍になるので、合計は「等比数列の和」の公式で一度に計算できる：
+//   1つ目の値段 × (growth^count − 1) ÷ (growth − 1)
 function bulkCost(b, count) {
   const owned = state.built[b.key];
+  const g = b.growth;
   const cost = {};
   for (const k in b.cost) {
-    let sum = 0;
-    for (let i = 0; i < count; i++) sum += Math.ceil(b.cost[k] * costDiscount() * Math.pow(b.growth, owned + i));
-    cost[k] = sum;
+    const first = b.cost[k] * costDiscount() * Math.pow(g, owned);
+    cost[k] = count === 1 ? Math.ceil(first) : Math.ceil(first * (Math.pow(g, count) - 1) / (g - 1));
   }
   return cost;
 }
@@ -488,9 +516,17 @@ function bulkCost(b, count) {
 // 今のまとめ買い設定（1 / 10 / "max"）で、何個買うことになるか
 function buyCount(b) {
   if (buyMode !== "max") return buyMode;
-  // 「最大」のときは、払える限り1つずつ数を増やして調べる（多すぎると重いので200まで）
-  let n = 0;
-  while (n < 200 && canAfford(bulkCost(b, n + 1))) n++;
+  // 「最大」のときは、等比数列の和の公式を逆に解いて、買える数を一度に求める
+  //   持っている量 ≧ 1つ目 × (g^n − 1) ÷ (g − 1)  →  n ≦ log(1 + 持っている量 × (g − 1) ÷ 1つ目) ÷ log(g)
+  const g = b.growth;
+  let n = Infinity;
+  for (const k in b.cost) {
+    const first = b.cost[k] * costDiscount() * Math.pow(g, state.built[b.key]);
+    n = Math.min(n, Math.floor(Math.log(1 + state.res[k] * (g - 1) / first) / Math.log(g)));
+  }
+  n = Math.min(n, 1000);
+  // 切り上げの誤差で1つ多く数えることがあるので、念のため確かめて減らす
+  while (n > 1 && !canAfford(bulkCost(b, n))) n--;
   return Math.max(n, 1); // 1つも買えないときは「1つ分の値段」を表示する
 }
 
@@ -1360,7 +1396,21 @@ function showWelcome(timeStr, gainedList) {
   lines.push(`<p>今の季節：${currentSeason().name}（${currentSeason().text}）</p>`);
   if (state.expedition && Date.now() >= state.expedition.end) lines.push("<p>🎒 遠征隊が帰ってきています（村人タブ）</p>");
   else if (!state.expedition) lines.push("<p>🎒 遠征に出せる村人がいます（村人タブ）</p>");
+  document.getElementById("welcomeTitle").textContent = "🌙 おかえりなさい";
   document.getElementById("welcomeBody").innerHTML = lines.join("");
+  document.getElementById("welcome").hidden = false;
+}
+document.getElementById("introBtn").addEventListener("click", () => showIntro());
+// はじめて遊ぶときの案内
+function showIntro() {
+  document.getElementById("welcomeTitle").textContent = "🌱 ようこそ、ちいさな村へ";
+  document.getElementById("welcomeBody").innerHTML = `
+    <p>森のはずれの野営地から、村を育てていくゲームです。</p>
+    <p>① 「木を切る」をタップして木を集め、<b>きこり小屋</b>を建てよう</p>
+    <p>② 建物が増えると、資源が<b>自動で</b>増えていきます</p>
+    <p>③ ⭐おすすめ の付いたものを買うと、効率よく育ちます</p>
+    <p>④ 閉じている間も村は育ちます。1日に何回か、のぞきにきてください</p>
+    <p>くわしい遊び方は ⚙設定タブの「遊び方ガイド」にあります。</p>`;
   document.getElementById("welcome").hidden = false;
 }
 document.getElementById("welcomeOk").addEventListener("click", () => {
@@ -1888,6 +1938,7 @@ function htmlOf(id) {
     }
   };
 }
+let recCache = { time: 0, key: null }; // おすすめの計算結果をしばらく覚えておく
 function render() {
   const rates = ratesPerSec();
   const total = Object.values(state.built).reduce((a, b) => a + b, 0);
@@ -1914,7 +1965,9 @@ function render() {
   document.getElementById("tapStone").textContent = "⛏ 石を掘る (+" + fmt(tapAmount()) + ")";
 
   // おすすめを1つ選ぶ
-  const rec = findRecommendation(rates);
+  // おすすめの計算は重いので、1秒に1回だけにする
+  if (Date.now() - recCache.time > 1000) recCache = { time: Date.now(), key: findRecommendation(rates) };
+  const rec = recCache.key;
   const badge = key => key === rec ? '<span class="badge">⭐おすすめ</span>' : "";
   // まだ買えないときは「あと何秒」を出す
   const waitHtml = cost => canAfford(cost) ? ""
@@ -2129,7 +2182,7 @@ function applyOffline() {
 let gameStarted = false; // 読み込みが終わるまでは格アップ演出を出さないための目印
 function start() {
   gameStarted = false;
-  if (!load()) addLog("🌱 森のはずれに小さな野営地をつくった。まずは木を切ろう。");
+  if (!load()) { addLog("🌱 森のはずれに小さな野営地をつくった。まずは木を切ろう。"); showIntro(); }
   applyOffline();
   checkNewThings();
   render();
