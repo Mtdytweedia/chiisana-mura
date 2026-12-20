@@ -55,6 +55,13 @@
   .count { float: right; font-weight: bold; }
   /* ランダムイベントのボタン（金色でゆらゆら） */
   #daily button { margin: 6px 0 0; }
+  #mapBox { padding: 6px 8px; margin-bottom: 6px; }
+  .map { display: grid; grid-template-columns: repeat(10, 1fr); text-align: center; font-size: 22px; line-height: 1.35;
+         border-radius: 8px; padding: 4px 0; margin-top: 4px;
+         background: linear-gradient(#cfe8f7 0 16%, #dfeccb 16% 100%); }
+  .map.winter { background: linear-gradient(#dfe8ef 0 16%, #f3f5f7 16% 100%); }
+  .map.autumn { background: linear-gradient(#f3dfc6 0 16%, #efe3c4 16% 100%); }
+  .map.night  { background: linear-gradient(#26324f 0 16%, #4b5a46 16% 100%); }
   .goal { background: #fffbe9; border: 1px solid #e2b33c; border-radius: 10px; padding: 8px 10px; margin: 8px 0 6px; font-size: 13px; }
   #event button {
     margin: 6px 0 0; text-align: center; font-weight: bold;
@@ -209,6 +216,11 @@
   <section class="tab" id="tab-build">
     <!-- 今の目標 -->
     <div id="goal"></div>
+    <!-- 村の見取り図（タップで開閉） -->
+    <details id="mapBox" class="legacy" open>
+      <summary><b>🗺 村の様子</b></summary>
+      <div id="villageMap"></div>
+    </details>
     <!-- タップで集めるボタン -->
     <div class="tap-row">
       <button id="tapWood">🪓 木を切る</button>
@@ -359,7 +371,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "3.3"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "3.4"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -2081,6 +2093,73 @@ function renderGoal() {
     <div class="bar"><div style="width:${pct}%"></div></div></div>`;
 }
 
+
+// =====================================================================
+//  村の見取り図
+//  建物の数に合わせて、絵文字で村の様子を描きます。
+//  ・1行目は空（昼は太陽、夜は月と星。天気でも変わる）
+//  ・建物が多いほど、その絵文字のマスが増える（増え方はゆるやか）
+//  ・あいているマスは、季節に合わせた自然（花・木・紅葉・雪）
+//  ・港があると、一番下の行が海になる
+// =====================================================================
+const MAP_COLS = 10, MAP_ROWS = 5; // 空の行をのぞいた大きさ
+const MAP_TILES = [
+  // [建物のキー, 絵文字, 1つあたりの重み]
+  ["castle", "🏰", 3], ["cathedral", "⛪", 2], ["house", "🏠", 1.6], ["farm", "🌾", 1.3],
+  ["lumber", "🛖", 1], ["quarry", "🪨", 1], ["market", "🏪", 1], ["mine", "⛏️", 0.8],
+  ["sawmill", "🪚", 0.8], ["library", "📚", 0.8], ["bakery", "🍞", 0.6], ["smithy", "🔨", 0.6],
+  ["weaver", "🧵", 0.6], ["guild", "🏭", 0.8], ["warehouse", "📦", 0.5],
+];
+// 決まった順番でマスを埋めるための「並べかえ表」（毎回同じ並びにする）
+const MAP_ORDER = (() => {
+  const idx = [...Array(MAP_COLS * MAP_ROWS).keys()];
+  for (let i = idx.length - 1; i > 0; i--) {
+    const j = Math.floor(hash01(i * 7919) * (i + 1));
+    [idx[i], idx[j]] = [idx[j], idx[i]];
+  }
+  return idx;
+})();
+
+function renderMap() {
+  if (!document.getElementById("mapBox").open) return; // 閉じているときは描かない
+  const hour = new Date(nowTime()).getHours();
+  const night = hour < 6 || hour >= 18;
+  const w = currentWeather().key, se = currentSeason().key, hol = currentHoliday();
+  // --- 空 ---
+  const skyMain = { rain: "🌧️", storm: "⛈️", fog: "🌫️", cloudy: "☁️", rainbow: "🌈" }[w] || (night ? "🌙" : "☀️");
+  const skyFill = night ? ["⭐", "　", "✨", "　", "　"] : (w === "sunny" || w === "breeze" ? ["　", "☁️", "　", "　", "🕊"] : ["☁️", "　", "☁️", "　", "　"]);
+  const sky = [];
+  for (let c = 0; c < MAP_COLS; c++) sky.push(c === 7 ? skyMain : skyFill[(c * 3) % skyFill.length]);
+  // --- 地面 ---
+  const nature = { spring: ["🌸", "🌳", "🌷", "🌱"], summer: ["🌳", "🌲", "🌻", "🌿"],
+                   autumn: ["🍁", "🌳", "🍂", "🍄"], winter: ["🌲", "⛄️", "❄️", "🌲"] }[se];
+  const cells = Array(MAP_COLS * MAP_ROWS).fill(null);
+  // 港があれば一番下の行は海
+  const sea = state.built.port > 0;
+  if (sea) for (let c = 0; c < MAP_COLS; c++) cells[(MAP_ROWS - 1) * MAP_COLS + c] = c % 4 === 1 ? "⛵" : "🌊";
+  // 建物のマス数を決めて、並べかえ表の順に置いていく
+  const tiles = [];
+  if (state.monument > 0) tiles.push("🗿");
+  if (hol && hol.key === "xmas") tiles.push("🎄");
+  if (hol && hol.key === "shogatsu") tiles.push("🎍");
+  MAP_TILES.forEach(([key, emoji, weight]) => {
+    const n = state.built[key] || 0;
+    const count = n > 0 ? Math.ceil(Math.log2(1 + n) * weight) : 0;
+    for (let i = 0; i < count; i++) tiles.push(emoji);
+  });
+  const villagers = Math.min(4, Math.floor(villagerTotal() / 6));
+  for (let i = 0; i < villagers; i++) tiles.push(night ? "🏮" : "🧑‍🌾");
+  let t = 0;
+  for (const pos of MAP_ORDER) {
+    if (cells[pos] !== null) continue;
+    if (t < tiles.length) cells[pos] = tiles[t++];
+    else cells[pos] = nature[Math.floor(hash01(pos + 31) * nature.length)];
+  }
+  const html = sky.concat(cells).map(e => `<span>${e}</span>`).join("");
+  htmlOf("villageMap").value = `<div class="map ${night ? "night" : ""} ${se}">${html}</div>
+    <div class="ach">${night ? "夜" : "昼"}・${currentSeason().name}・${currentWeather().name}${hol ? "・" + hol.name : ""}　建物が増えると、村の様子も変わっていきます</div>`;
+}
+
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
   BUILDINGS.concat(UPGRADES).forEach(item => {
@@ -2331,6 +2410,7 @@ function render() {
   renderRequests();
   renderTrade();
   renderGoal();
+  renderMap();
   renderGoods();
   renderMonument();
   renderStats();
