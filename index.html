@@ -100,6 +100,11 @@
                   box-shadow: 0 8px 30px rgba(0,0,0,0.25); font-size: 14px; }
   .welcome-title { font-size: 20px; font-weight: bold; margin-bottom: 8px; }
   .welcome-card p { margin: 4px 0; }
+  /* 村だより（新聞風） */
+  .news { border: 2px solid #5a4630; border-radius: 6px; background: #fff; padding: 8px 10px; margin: 8px 0; font-family: serif; }
+  .news-head { font-size: 12px; border-bottom: 1px solid #5a4630; padding-bottom: 3px; margin-bottom: 5px; color: #5a4630; }
+  .news-top { font-size: 17px; font-weight: bold; line-height: 1.35; margin-bottom: 4px; }
+  .news-item { font-size: 13px; line-height: 1.4; }
   #nameInput { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #d8cfbd; min-width: 0; }
   .guide h3 { font-size: 14px; margin: 12px 0 2px; color: #4f7a2e; }
   .guide p { font-size: 13px; margin: 2px 0; line-height: 1.6; }
@@ -402,7 +407,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "4.2"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "4.3"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -515,9 +520,9 @@ const RANKS = [
   { need: 20,  name: "小さな村" },
   { need: 50,  name: "村" },
   { need: 100, name: "町" },
-  { need: 200, name: "城下町" },
-  { need: 300, name: "王都" },
-  { need: 500, name: "王国" },
+  { need: 250, name: "城下町" },
+  { need: 450, name: "王都" },
+  { need: 700, name: "王国" },
   { need: 1000, name: "伝説の国" },
   { need: 1500, name: "神話の国" },
   { need: 2000, name: "天空の都" },
@@ -1749,8 +1754,66 @@ function renderDots() {
 // =====================================================================
 //  おかえり画面
 // =====================================================================
-function showWelcome(timeStr, gainedList) {
+// =====================================================================
+//  村だより（おかえり画面の新聞）
+//  留守の間に起きたことを、新聞の見出しのようにまとめます。
+//  news = applyOffline で集めた { seasons, weathers, holidays, goodsBefore }
+// =====================================================================
+// 文字を HTML として安全な形に置きかえる（村の名前など、自分で入力した文字用）
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function makeNews(news, startTime) {
+  const items = []; // { score, text } … score が大きいものほど一面（いちばん上）に
+  // めずらしい天気
+  news.weathers.forEach(w => {
+    if (w.key === "rainbow") items.push({ score: 90, text: "🌈 空に大きな虹！ 村じゅうが見上げた" });
+    else if (w.key === "storm") items.push({ score: 40, text: "⛈ 嵐の夜、村人は家にこもって読書にふけった" });
+    else if (w.key === "breeze") items.push({ score: 25, text: "🍃 心地よいそよ風、きこりも商人も上機嫌" });
+  });
+  // 行事
+  news.holidays.forEach(h => items.push({ score: 80, text: h.name + "の日をむかえ、村はお祝いムード" }));
+  // 季節のうつりかわり
+  if (news.seasons.length >= 2) {
+    items.push({ score: 30, text: news.seasons.map(x => x.name).join(" → ") + "　季節がめぐった" });
+  }
+  // 遠征隊の帰還
+  const e = state.expedition;
+  if (e && e.end >= startTime && e.end <= Date.now()) {
+    items.push({ score: 70, text: "🎒 遠征隊が帰還！ おみやげ話が楽しみだ" });
+  }
+  // 工房の特産品
+  GOODS.forEach(g => {
+    const d = (state.goods[g.key] || 0) - (news.goodsBefore[g.key] || 0);
+    if (d >= 1) items.push({ score: 20, text: g.name + "が " + fmt(d) + " できあがった" });
+  });
+  // 依頼掲示板
+  const req = (state.requests || []).length;
+  if (req > 0) items.push({ score: 35, text: "📜 掲示板に依頼が " + req + " 件はり出されている" });
+  // 買えるようになった建物
+  const canBuy = BUILDINGS.filter(b => state.seen[b.key] && canAfford(buildingCost(b))).length;
+  if (canBuy > 0) items.push({ score: 15, text: "🏗 建てられる建物が " + canBuy + " 種類そろった" });
+  // 仲間のひとこと（いる人からランダムに1人）
+  const heroes = HEROES.filter(h => state.heroes[h.key]);
+  if (heroes.length) {
+    const h = heroes[Math.floor(Math.random() * heroes.length)];
+    items.push({ score: 10, text: "💬 " + h.name + "「" + h.talk[Math.floor(Math.random() * h.talk.length)] + "」" });
+  }
+  if (!items.length) return "";
+  items.sort((a, b) => b.score - a.score);
+  state.stats.newsCount = (state.stats.newsCount || 0) + 1;
+  const [top, ...rest] = items.slice(0, 5); // 一面＋小さな記事4つまで
+  debugLog("村だより", items);
+  return `<div class="news">
+    <div class="news-head">📰 ${escapeHtml(state.villageName || "ちいさな村")}だより　第${state.stats.newsCount}号</div>
+    <div class="news-top">${top.text}</div>
+    ${rest.map(x => `<div class="news-item">・${x.text}</div>`).join("")}
+  </div>`;
+}
+
+function showWelcome(timeStr, gainedList, newsHtml = "") {
   const lines = [`<p>留守の <b>${timeStr}</b> の間に、村は働き続けていました。</p>`];
+  if (newsHtml) lines.push(newsHtml);
   gainedList.forEach(g => lines.push(`<p>${g}</p>`));
   lines.push(`<p>今の季節：${currentSeason().name}（${currentSeason().text}）</p>`);
   if (state.expedition && Date.now() >= state.expedition.end) lines.push("<p>🎒 遠征隊が帰ってきています（村人タブ）</p>");
@@ -2040,7 +2103,7 @@ document.getElementById("nameBtn").addEventListener("click", () => {
   state.villageName = name;
   renderName();
   // ログは HTML として表示されるので、< や > などの記号は安全な形に置きかえておく
-  const safe = name.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const safe = escapeHtml(name);
   if (name) addLog("🪧 村の入り口に「" + safe + "」と書かれた看板を立てた。");
   save(); render();
 });
@@ -2959,8 +3022,14 @@ function applyOffline() {
   // 季節が途中で変わるので、10分ずつ区切って「その時刻の季節」で計算する
   const CHUNK = 600;
   const startTime = Date.now() - sec * 1000 / SPEED;
+  // 村だより用：留守中に出会った季節・天気・行事を集める
+  const news = { seasons: [], weathers: [], holidays: [], goodsBefore: { ...state.goods } };
   for (let done = 0; done < sec; done += CHUNK) {
     simTime = startTime + done * 1000 / SPEED;
+    const se = seasonAt(simTime), we = weatherAt(simTime), ho = holidayAt(simTime);
+    if (!news.seasons.includes(se)) news.seasons.push(se);
+    if (!news.weathers.includes(we)) news.weathers.push(we);
+    if (ho && !news.holidays.includes(ho)) news.holidays.push(ho);
     advance(Math.min(CHUNK, sec - done));
   }
   simTime = null;
@@ -2972,7 +3041,7 @@ function applyOffline() {
   const timeText = min >= 60 ? Math.floor(min / 60) + "時間" + (min % 60) + "分" : min + "分";
   if (gained) addLog("🌙 留守の " + timeText + " の間に：" + gained);
   // 5分以上の留守なら、おかえり画面を出す
-  if (sec >= 300 && gained) showWelcome(timeText, gained.split("、"));
+  if (sec >= 300 && gained) showWelcome(timeText, gained.split("、"), makeNews(news, startTime));
   debugLog("オフライン進行:", sec, "秒");
 }
 
