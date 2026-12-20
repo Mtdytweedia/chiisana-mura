@@ -283,6 +283,7 @@
     <div id="autoBuy"></div>
     <div id="buildings"></div>
     <div id="buildingPreview"></div>
+    <div id="renovate"></div>
 
     <h2>組み合わせボーナス</h2>
     <details class="legacy" id="synBox">
@@ -444,6 +445,8 @@
       <p>市場を建てると、3時間ごとにキャラバンが来ます。お得な取引（各1回）と珍品（1つで生産+1%、旅立っても残る、全12種）が並びます。</p>
       <h3>🌟 名物の★</h3>
       <p>同じ建物を10・25・50・100・200建てるごとに★が増え、その建物の生産が×1.15ずつ上がります。カードに「次の★まで」が出ます。</p>
+      <h3>🏯 改築</h3>
+      <p>★4（100建てた）の建物は、建物の一覧の下で1回だけ改築できます。名前が立派になり、その建物の生産が×2になります（旅立つと元にもどります）。</p>
       <h3>📅 今週のお題・📔日記・📰村だより</h3>
       <p>記録タブに毎週月曜に変わるお題が3つ。全部達成で🎖週の勲章（生産+1%、ずっと残る）。日記は1日1ページ自動で書かれます。5分以上の留守から戻ると、おかえり画面に「村だより」が出ます。</p>
       <h3>🗿 記念碑と🧭旅立ち</h3>
@@ -503,7 +506,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "5.8"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "5.9"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -654,6 +657,7 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              renovated: {},      // 改築した建物（転生でリセット）
               fest: null,         // 今週の大祭の準備（転生しても残る）
               talkAt: 0,          // 最後に仲間とおしゃべりした時刻（転生しても残る）
               chronicle: [],      // 村の歩み（年表、転生しても残る）
@@ -993,6 +997,52 @@ document.getElementById("ranch").addEventListener("click", e => {
 });
 
 // ---------------------------------------------------------------------
+//  改築：★4（100建てた）の建物は、1回だけ改築できる。
+//  名前が立派になり、その建物の生産が ×2 に。旅立つと元にもどる。
+// ---------------------------------------------------------------------
+const RENOVATE_MULT = 2;
+const RENOVATE_STARS = 4;
+const RENOVATE_NAMES = {
+  lumber: "きこりの大屋敷", quarry: "大石切り場", farm: "黄金の大農園", market: "にぎわい大市場",
+  mine: "深き大鉱山", sawmill: "水車つき製材所", library: "大図書館", port: "大交易港",
+  windmill: "七枚羽の大風車", spirittree: "千年の精霊樹", dwarfmine: "ドワーフ王の坑道",
+  fishery: "大漁の港町", observatory: "星見の塔",
+};
+function renovatedName(b) { return RENOVATE_NAMES[b.key] || "立派な" + b.name; }
+// 改築の値段：次の1つの値段の20倍
+function renovateCost(b) {
+  const c = buildingCost(b), out = {};
+  for (const k in c) out[k] = c[k] * 20;
+  return out;
+}
+function canRenovate(b) { return hasProduce(b) && !state.renovated[b.key] && starCount(b.key) >= RENOVATE_STARS; }
+function renovate(key) {
+  const b = BUILDINGS.find(x => x.key === key);
+  if (!b || !canRenovate(b)) return;
+  const cost = renovateCost(b);
+  if (!canAfford(cost)) return;
+  pay(cost);
+  state.renovated[key] = true;
+  addLog("🏯「" + b.name + "」を改築して「" + renovatedName(b) + "」になった！（生産 ×" + RENOVATE_MULT + "）");
+  showBanner("🏯 " + renovatedName(b) + "！"); sfx("fanfare"); flash(); vibrate([20, 40, 20, 40]);
+}
+function renderRenovate() {
+  const list = BUILDINGS.filter(b => canRenovate(b));
+  if (!list.length) { htmlOf("renovate").value = ""; return; }
+  htmlOf("renovate").value = `<h2>🏯 改築（★${RENOVATE_STARS}の建物を1回だけ）</h2>` + list.map(b => {
+    const cost = renovateCost(b);
+    return `<div class="request legacy"><div><b>${b.name}</b> → <b>${renovatedName(b)}</b>（生産 ×${RENOVATE_MULT}）</div>
+      <div class="item-cost">${costText(cost)}</div>
+      <div class="job-tools"><button data-renovate="${b.key}" ${canAfford(cost) ? "" : "disabled"}>改築する</button></div></div>`;
+  }).join("");
+}
+document.getElementById("renovate").addEventListener("click", e => {
+  const b = e.target.closest("button[data-renovate]");
+  if (!b) return;
+  renovate(b.dataset.renovate); render(); save();
+});
+
+// ---------------------------------------------------------------------
 //  名物（★）：同じ建物を 10・25・50・100・200 建てるごとに★が1つ増え、
 //  その建物の生産が ×1.15 ずつになる（★5つで約 ×2）。生産のある建物だけ。
 // ---------------------------------------------------------------------
@@ -1004,6 +1054,7 @@ function nextStar(key) { return STAR_STEPS.find(n => state.built[key] < n); } //
 
 function buildingMult(key) {
   let m = Math.pow(STAR_MULT, starCount(key)); // 名物の★
+  if (state.renovated[key]) m *= RENOVATE_MULT; // 改築ずみ
   if (key === "farm") m *= 1 + COW_BONUS * (state.animals.cow || 0); // 牛が畑を耕す
   if (key === "farm" && hasResearch("rotation2")) m *= 2;     // 研究「輪作の知恵」
   if (key === "market" && hasResearch("alchemy")) m *= 2;     // 研究「錬金術」
@@ -1743,6 +1794,7 @@ const ACHIEVEMENTS = [
   { key: "wish10",    name: "星に願いを",     desc: "流れ星に10回願いごとをする", check: () => (state.stats.wishes || 0) >= 10 },
   { key: "talk20",    name: "聞き上手",       desc: "仲間と20回おしゃべりする",  check: () => (state.stats.talks || 0) >= 20 },
   { key: "fest1",     name: "お祭り村",       desc: "大祭をひらく",              check: () => (state.stats.fests || 0) >= 1 },
+  { key: "renovate1", name: "村の大工事",     desc: "建物を改築する",            check: () => Object.keys(state.renovated).length >= 1 },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -2198,7 +2250,7 @@ function chronicleNote(text) {
   if (!state || !state.chronicle) return;
   const big = text.startsWith("🎉") || text.startsWith("🗺") || text.startsWith("🗿") || text.startsWith("🎖") ||
     text.includes("はじめての「お城」") || text.includes("はじめての「大聖堂」") || text.includes("★5") ||
-    text.includes("珍品の棚 12/") || text.includes("池のぬし") || text.startsWith("🎊 第");
+    text.startsWith("🏯") || text.includes("珍品の棚 12/") || text.includes("池のぬし") || text.startsWith("🎊 第");
   if (!big) return;
   state.chronicle.push({ t: Date.now(), text: text.replace(/<[^>]*>/g, "").slice(0, 80) });
   if (state.chronicle.length > CHRONICLE_MAX) state.chronicle.shift();
@@ -3834,7 +3886,7 @@ function render() {
       return `
         <button data-build="${b.key}" data-count="${count}" class="${b.key === rec ? "recommend" : ""}" ${canAfford(cost) ? "" : "disabled"}>
           <span class="count">${state.built[b.key]}</span>
-          <div class="item-title">${b.name}${starText(b)}${badge(b.key)}</div>
+          <div class="item-title">${state.renovated[b.key] ? "🏯 " + renovatedName(b) : b.name}${starText(b)}${badge(b.key)}</div>
           <div class="item-desc">${b.desc}</div>
           <div class="item-effect">${effectText(b)}</div>
           <div class="item-cost">${count > 1 ? "×" + count + "　" : ""}${costText(cost)}</div>
@@ -3879,6 +3931,7 @@ function render() {
   renderAchievements();
   renderLegacy();
   renderWeekly();
+  renderRenovate();
   renderFest();
   renderTalk();
   renderTodo();
@@ -4029,6 +4082,7 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    Object.assign(s.renovated, saved.renovated);
     s.fest = saved.fest || null;
     s.talkAt = saved.talkAt || 0;
     if (Array.isArray(saved.chronicle)) s.chronicle = saved.chronicle;
