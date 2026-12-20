@@ -85,6 +85,7 @@
                   box-shadow: 0 8px 30px rgba(0,0,0,0.25); font-size: 14px; }
   .welcome-title { font-size: 20px; font-weight: bold; margin-bottom: 8px; }
   .welcome-card p { margin: 4px 0; }
+  #nameInput { font: inherit; padding: 8px; border-radius: 8px; border: 1px solid #d8cfbd; min-width: 0; }
   textarea { width: 100%; box-sizing: border-box; font-size: 11px; border-radius: 8px; border: 1px solid #d8cfbd;
              padding: 6px; margin: 6px 0; }
   .request { border-bottom: 1px dashed #d8cfbd; padding: 6px 0 8px; }
@@ -186,7 +187,7 @@
 <main>
   <!-- この枠はスクロールしても画面上部に残ります -->
   <div class="top-bar">
-    <h1>🏡 ちいさな村</h1>
+    <h1>🏡 <span id="villageName">ちいさな村</span></h1>
     <div class="rank" id="rank"></div>
     <!-- 資源の数はJavaScriptがここに書き込みます -->
     <div class="resources" id="resources"></div>
@@ -256,6 +257,11 @@
     <h2>設定</h2>
     <button class="small-btn" id="fxBtn"></button>
     <button class="small-btn" id="vibeBtn"></button>
+    <div class="item-desc">村の名前（画面の一番上に表示されます）</div>
+    <div class="job-tools">
+      <input id="nameInput" maxlength="12" placeholder="ちいさな村">
+      <button id="nameBtn">名前を付ける</button>
+    </div>
 
     <h2>セーブのバックアップ</h2>
     <div class="item-desc">機種変更やデータ消去に備えて、セーブを文字の列として書き出せます。メモ帳などに貼って保管してください。</div>
@@ -303,7 +309,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "2.4"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "2.5"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -414,7 +420,9 @@ function newState() {
               expedition: null,  // 出かけている遠征（例：{ key: "forest", end: 時刻 }）
               treasures: {},
               requests: [], nextRequestAt: 0, // 依頼掲示板
-              research: {} };                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
+              research: {},
+              land: "plains",       // 今の村がある土地の種類
+              villageName: "" };    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
   return s;
@@ -575,6 +583,30 @@ function checkSeason() {
   lastSeasonKey = se.key;
 }
 
+
+// =====================================================================
+//  土地の種類
+//  旅立つとき、次の村を作る土地を選べます。土地ごとに得意な資源が違います。
+// =====================================================================
+const LANDS = [
+  { key: "plains",   name: "🌾 平原",     mult: {},                                   text: "特徴なし",
+    story: "見わたすかぎりの草原。どんな村にもなれそうだ。" },
+  { key: "forest",   name: "🌲 森の国",   mult: { wood: 2, stone: 0.7 },              text: "木 ×2・石 ×0.7",
+    story: "深い森に囲まれた土地。木には困らないが、石は少ない。" },
+  { key: "mountain", name: "⛰ 山の国",   mult: { stone: 2, gold: 1.5, food: 0.7 },   text: "石 ×2・金貨 ×1.5・食料 ×0.7",
+    story: "岩山のふもと。鉱脈は豊かだが、畑はやせている。" },
+  { key: "coast",    name: "🌊 海辺の国", mult: { food: 2, gold: 1.3, wood: 0.8 },    text: "食料 ×2・金貨 ×1.3・木 ×0.8",
+    story: "潮風の吹く入り江。魚がよくとれ、船も行き交う。" },
+  { key: "hill",     name: "🏛 学びの丘", mult: { knowledge: 3, wood: 0.8 },          text: "知識 ×3・木 ×0.8",
+    story: "古い遺跡の残る丘。石碑に昔の知恵が刻まれている。" },
+  { key: "valley",   name: "🌈 豊かな谷", mult: { wood: 1.2, stone: 1.2, food: 1.2, gold: 1.2, knowledge: 1.2 }, text: "すべて ×1.2",
+    story: "川が流れ、花の咲く谷。何もかもがほどよく恵まれている。" },
+];
+function landMult(key) {
+  const land = LANDS.find(l => l.key === state.land) || LANDS[0];
+  return land.mult[key] ?? 1;
+}
+
 // 1秒あたりの資源の増え方をまとめて計算
 function ratesPerSec() {
   const rates = {};
@@ -586,7 +618,7 @@ function ratesPerSec() {
     for (const k in b.produce) {
       const amount = b.produce[k] * n;
       // 増える量には倍率をかけ、減る量（市場の食料消費）にはかけない
-      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g * seasonMult(k) * jobMult(k) : amount;
+      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g * seasonMult(k) * jobMult(k) * landMult(k) : amount;
     }
   });
   return rates;
@@ -618,7 +650,7 @@ function advance(sec) {
       // 市場の分だけ差し引いて計算し直す
       const mk = BUILDINGS.find(b => b.key === "market");
       const full = (mk.produce[k] || 0) * state.built.market *
-        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() * seasonMult(k) * jobMult(k) : 1);
+        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() * seasonMult(k) * jobMult(k) * landMult(k) : 1);
       r = r - full + full * marketRatio;
     }
     const before = state.res[k];
@@ -946,11 +978,12 @@ function pendingLegacy() {
 }
 function canJourney() { return state.built.castle >= 1; }
 
-function journey() {
+function journey(landKey) {
   const gain = pendingLegacy();
   // 残すものを取っておく
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures,
+    villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
   state = newState();
@@ -958,6 +991,8 @@ function journey() {
   state.stats.runEarned = {};
   RESOURCES.forEach(r => state.stats.runEarned[r.key] = 0);
   if (hasPerk(1)) { state.res.wood = 500; state.res.stone = 200; }
+  const land = LANDS.find(l => l.key === state.land);
+  addLog("🗺 たどり着いたのは「" + land.name + "」。" + land.story);
   addLog("🧭 " + keep.legacy.journeys + "度目の旅立ち。伝承ポイント +" + gain + "（合計 " + keep.legacy.points + "）。新しい土地で村づくりを始めよう。");
   const perk = PERKS.find(p => p.need === keep.legacy.journeys);
   if (perk) addLog("📜 旅の記憶「" + perk.name + "」を得た：" + perk.desc);
@@ -974,24 +1009,26 @@ function renderLegacy() {
   htmlOf("legacy").value = `
     <div>伝承ポイント：<b>${state.legacy.points}</b>（生産 +${Math.round(LEGACY_BONUS * 100 * state.legacy.points)}%）　旅立ち ${state.legacy.journeys}回</div>
     ${canJourney()
-      ? `<button id="journeyBtn" class="journey">🧭 新天地へ旅立つ（伝承ポイント +${gain}）
-           <span class="event-sub">建物・改良・資源はリセット。実績と伝承は残ります${journeyArmed ? "　<b>もう一度押すと出発</b>" : ""}</span></button>`
+      ? (journeyArmed
+        ? `<div class="item-title" style="margin-top:8px">どの土地へ旅立ちますか？（伝承ポイント +${gain}）</div>
+           ${LANDS.map(l => `<button data-land="${l.key}"><div class="item-title">${l.name}</div>
+             <div class="item-desc">${l.text}</div></button>`).join("")}
+           <button data-land="cancel" class="small-btn">やめる</button>`
+        : `<button id="journeyBtn" class="journey">🧭 新天地へ旅立つ（伝承ポイント +${gain}）
+           <span class="event-sub">建物・改良・資源・研究はリセット。実績・伝承・宝物は残ります</span></button>`)
       : `<div class="item-desc">お城を建てると旅立てるようになります。</div>`}
     ${perksHtml}`;
 }
 
-// 旅立ちボタン：誤操作を防ぐため、3秒以内に2回押すと出発
+// 旅立ちボタン：押すと土地の選択肢が出て、土地を選ぶと出発（誤操作防止の2段階）
 let journeyArmed = false;
 document.getElementById("legacy").addEventListener("click", e => {
-  if (!e.target.closest("#journeyBtn")) return;
-  if (!journeyArmed) {
-    journeyArmed = true;
-    setTimeout(() => { journeyArmed = false; }, 3000);
-    render();
-    return;
-  }
+  if (e.target.closest("#journeyBtn")) { journeyArmed = true; render(); return; }
+  const b = e.target.closest("button[data-land]");
+  if (!b) return;
   journeyArmed = false;
-  journey();
+  if (b.dataset.land !== "cancel") journey(b.dataset.land);
+  render();
 });
 
 
@@ -1501,6 +1538,24 @@ document.getElementById("research").addEventListener("click", e => {
   checkNewThings(); render(); save();
 });
 
+
+// =====================================================================
+//  村の名前
+// =====================================================================
+function renderName() {
+  // textContent を使うと、名前に記号が入っていても安全に表示できる
+  document.getElementById("villageName").textContent = state.villageName || "ちいさな村";
+}
+document.getElementById("nameBtn").addEventListener("click", () => {
+  const name = document.getElementById("nameInput").value.trim().slice(0, 12);
+  state.villageName = name;
+  renderName();
+  // ログは HTML として表示されるので、< や > などの記号は安全な形に置きかえておく
+  const safe = name.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  if (name) addLog("🪧 村の入り口に「" + safe + "」と書かれた看板を立てた。");
+  save(); render();
+});
+
 // 初めて見えるようになった建物・改良を知らせる
 function checkNewThings() {
   BUILDINGS.concat(UPGRADES).forEach(item => {
@@ -1677,7 +1732,7 @@ function render() {
 
   document.getElementById("rank").innerHTML =
     "村の格：" + RANKS[state.rankIndex].name + "（建物 " + total + "）" +
-    `<br><span class="season">${currentSeason().name}（${currentSeason().text}）次の季節まで ${timeText(secToNextSeason())}</span>` +
+    `<br><span class="season">${(LANDS.find(l => l.key === state.land) || LANDS[0]).name}・${currentSeason().name}（${currentSeason().text}）次の季節まで ${timeText(secToNextSeason())}</span>` +
     (boostActive() ? `　<span class="boost">🎆 祭り ×${state.boost.mult} 残り${Math.ceil((state.boost.until - Date.now()) / 1000)}秒</span>` : "");
   renderEvent();
 
@@ -1736,6 +1791,7 @@ function render() {
   htmlOf("upgradePreview").value = previewHtml(UPGRADES, 2);
 
   renderJobs();
+  renderName();
   renderRequests();
   renderTrade();
   renderResearch();
@@ -1864,6 +1920,8 @@ function load() {
     Object.assign(s.treasures, saved.treasures);
     s.requests = saved.requests || [];
     Object.assign(s.research, saved.research);
+    s.land = saved.land || "plains";
+    s.villageName = saved.villageName || "";
     s.nextRequestAt = saved.nextRequestAt || 0;
     state = s;
     return true;
