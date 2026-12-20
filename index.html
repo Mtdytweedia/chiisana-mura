@@ -610,7 +610,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "8.3"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "8.4"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -2296,7 +2296,7 @@ const PEOPLE_NAMES = ["タロウ", "ウメ", "サブ", "トメ", "ケンタ", "�
   "テツ", "ユキ", "ハル", "キク", "ソウ", "アヤ", "マツ", "チヨ", "ゲン", "スズ", "コウ", "フミ", "ロク", "カエデ",
   "トキ", "シン", "ノリ", "ヒナ", "ブン", "ミツ", "ヤス", "サヨ", "リュウ", "イネ", "カイ", "ツル", "ノブ", "アキ",
   "タケ", "ミオ", "ゼン", "コト", "ヘイ", "ナギ", "ショウ", "ルリ", "ガク", "エマ"];
-const PEOPLE_TITLES = ["", "", "", "のっぽの", "ちびの", "はたらき者の", "のんびり屋の", "早起きの", "歌好きの", "力持ちの", "物知りの", "くいしんぼうの"];
+const PEOPLE_TITLES = ["", "おしゃれな", "しっかり者の", "のっぽの", "ちびの", "はたらき者の", "のんびり屋の", "早起きの", "歌好きの", "力持ちの", "物知りの", "くいしんぼうの"];
 const PEOPLE_LINES = {
   wood: ["今日もいい木が切れたよ。", "森の音を聞くと落ちつくんだ。", "オノの手入れは毎朝欠かさない。", "切ったぶん、苗も植えておいたよ。"],
   stone: ["この石、きれいな筋が入ってる！", "腕がパンパンだけど、いい気分。", "石の声が聞こえる…気がする。", "崩れないように、慎重にね。"],
@@ -2313,9 +2313,12 @@ function peopleSeed() {
 // i 人目の村人の名前（例：「早起きのウメ」）
 function personName(i) {
   const seed = peopleSeed();
-  const base = PEOPLE_NAMES[Math.floor(hash01(seed + i * 7919) * PEOPLE_NAMES.length)];
-  // 同じ名前の人がいても区別できるよう、二つ名もつける
-  const title = PEOPLE_TITLES[Math.floor(hash01(seed * 3 + i * 104729) * PEOPLE_TITLES.length)];
+  const N = PEOPLE_NAMES.length, T = PEOPLE_TITLES.length;
+  // 名前は48人ごとに一巡するように並べる（29 と 48 は公約数がないので、48人の中では同じ名前が出ない）
+  const k = i % N, block = Math.floor(i / N);
+  const base = PEOPLE_NAMES[(Math.floor(hash01(seed) * N) + k * 29) % N];
+  // 二つ名は、同じ名前の人（48人ちがい）どうしでずれるようにする → 576人まで全員ちがう呼び名
+  const title = PEOPLE_TITLES[(Math.floor(hash01(seed * 3 + k * 104729) * T) + block) % T];
   return title + base;
 }
 // i 人目の村人が、今どの仕事をしているか（仕事の欄の割り振り順に、前から数える）
