@@ -592,7 +592,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "7.9"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "8.0"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -2276,7 +2276,7 @@ const PEOPLE_LINES = {
   food: ["{season}の畑は手がかかるねえ。", "とれたての野菜、食べてみる？", "雨が降るとほっとするよ。", "土をさわってると元気が出る。"],
   gold: ["今日はいい取引ができたよ。", "金貨の音って、なんだかいいよね。", "となり村から、おもしろい品が来てたよ。", "値切るのも商売のうちさ。"],
   knowledge: ["本を読んでいたら朝になってた。", "星の動きを調べているんだ。", "この村の昔のこと、知りたいな。", "{rank}の歴史、書きとめておくよ。"],
-  free: ["ちょっとひと休み〜。", "仕事、なにかあるかな？", "{season}の風が気持ちいいね。", "家が増えてにぎやかになったね。", "村長さん、いつもありがとう。"],
+  free: ["ちょっとひと休み〜。", "{village}に住めてよかった。", "仕事、なにかあるかな？", "{season}の風が気持ちいいね。", "家が増えてにぎやかになったね。", "村長さん、いつもありがとう。"],
   away: ["（遠征に出かけている）", "（遠い地を旅している）"],
 };
 function peopleSeed() {
@@ -2310,7 +2310,8 @@ function personLine(i) {
   const hour = Math.floor(Date.now() / 3600000);
   const line = lines[Math.floor(hash01(peopleSeed() + i * 31 + hour * 977) * lines.length)];
   return line.replace("{season}", currentSeason().name.replace(/^\S+\s*/, ""))
-             .replace("{rank}", RANKS[state.rankIndex].name);
+             .replace("{rank}", RANKS[state.rankIndex].name)
+             .replace("{village}", state.villageName || "この村");
 }
 // 30分ごとに、村人のだれか1人が話しかけてくる。あいさつすると少しおすそわけがもらえる
 const GREET_MIN = 30;
@@ -2729,6 +2730,7 @@ function checkPaper() {
     headline: events[events.length - 1] || notes[0] || "おだやかな1週間。村は今日も元気です。",
     builds: sum("builds"), taps: sum("taps"), requests: sum("requests"), exped: sum("exped"),
     events: events.slice(-4), rank: RANKS[state.rankIndex].name,
+    voice: paperVoice(), friends: friendList().length,
   };
   state.stats.papers = paper.no;
   state.papers.unshift(paper);
@@ -2736,6 +2738,12 @@ function checkPaper() {
   addLog("🗞 週刊 村の新聞 第" + paper.no + "号がとどいた。（記録タブ）");
   pendingPaper = paper; // おかえり画面などが出ていたら、それを閉じたあとに見せる
   showPendingPaper();
+}
+// 新聞の「村人インタビュー」（8.0）：村人1人の名前・仕事・ひとことを、その時点の文章で残す
+function paperVoice() {
+  if (!state.built.house) return null;
+  const i = Math.floor(Math.random() * villagerTotal());
+  return personName(i) + "（" + personJobName(personJob(i)).replace(/^\S+\s*/, "") + "）「" + personLine(i) + "」";
 }
 let pendingPaper = null;
 function showPendingPaper() {
@@ -2752,6 +2760,8 @@ function paperHtml(p) {
     <div class="news-item">・この週は ${p.days}日 村をたずねた</div>
     <div class="news-item">・建てた建物 ${p.builds}・タップ ${p.taps}回・依頼 ${p.requests}件・遠征 ${p.exped}回</div>
     ${p.events.map(e => `<div class="news-item">・${e}</div>`).join("")}
+    ${p.voice ? `<div class="news-item">・🎤 村人インタビュー：${escapeHtml(p.voice)}</div>` : ""}
+    ${p.friends ? `<div class="news-item">・💞 村長の親友は ${p.friends}人</div>` : ""}
     <div class="news-item">・村の格は「${p.rank}」</div></div>`;
 }
 function renderPapers() {
@@ -3136,6 +3146,13 @@ function makeNews(news, startTime) {
     const h = heroes[Math.floor(Math.random() * heroes.length)];
     items.push({ score: 10, text: "💬 " + h.name + "「" + h.talk[Math.floor(Math.random() * h.talk.length)] + "」" });
   }
+  // 村のひとびとの声（8.0）
+  if (state.built.house >= 1) {
+    const i = Math.floor(Math.random() * villagerTotal());
+    items.push({ score: 11, text: "🗣 " + personName(i) + "「" + escapeHtml(personLine(i)) + "」" });
+  }
+  if (state.favor) items.push({ score: 30, text: "🙏 " + personName(state.favor.p) + "が、村長におねがいがあるそうだ" });
+  if (friendGiftReady()) items.push({ score: 45, text: "💞 親友から、手作りの贈り物が届いている" });
   if (!items.length) return "";
   items.sort((a, b) => b.score - a.score);
   state.stats.newsCount = (state.stats.newsCount || 0) + 1;
