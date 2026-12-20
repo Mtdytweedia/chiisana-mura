@@ -294,6 +294,9 @@
 
   <!-- ===== タブ3：記録 ===== -->
   <section class="tab" id="tab-record" hidden>
+    <h2>📅 今週のお題</h2>
+    <div id="weekly"></div>
+
     <h2>できごと</h2>
     <div id="log"></div>
 
@@ -407,7 +410,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "4.3"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "4.4"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -557,6 +560,7 @@ function newState() {
               codex: {},
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
+              weekly: null,       // 今週のお題（例：{ week: "2026-12-21", tasks: [...] }、転生しても残る）
               synergies: {} };    // 一度発動した組み合わせボーナス（お知らせ用、転生でリセット） // おみくじを最後に引いた時刻と結果       // 仲間たち（例：{ hana: { exp: 12 } }、転生しても残る）        // 図鑑（転生しても残る） // 受け取った行事のおくりもの（例："2026-xmas"） // 特産品（転生でリセット） // 毎日のおくりもの（転生しても残る）        // 記念碑の段階（0〜5、転生でリセット）    // 村の名前（転生しても残る）                 // 研究ずみの技術（転生でリセット）   // 集めた宝物（転生しても消えない）  // 村人の仕事の割り振り（例：{ wood: 3, food: 2 }） // 伝承ポイントと旅立ちの回数（転生しても消えない）
   RESOURCES.forEach(r => { s.res[r.key] = 0; s.stats.earned[r.key] = 0; s.stats.runEarned[r.key] = 0; });
   BUILDINGS.forEach(b => s.built[b.key] = 0);
@@ -662,6 +666,7 @@ function globalMult() {
   m *= 1 + LEGACY_BONUS * state.legacy.points; // 伝承ポイント1につき +10%
   m *= 1 + TREASURE_BONUS * Object.keys(state.treasures).length; // 宝物1つにつき +3%
   m *= 1 + SOUVENIR_BONUS * souvenirCount();                     // 記念品1つにつき +2%
+  m *= 1 + WEEKLY_MEDAL_BONUS * (state.stats.weeklyMedals || 0); // 週の勲章1つにつき +1%
   if (boostActive()) m *= state.boost.mult; // イベント「豊作の祭り」中
   return m;
 }
@@ -1351,6 +1356,7 @@ const ACHIEVEMENTS = [
   { key: "treasure5", name: "宝さがし",       desc: "宝物を5つ集める",          check: () => Object.keys(state.treasures).length >= 5 },
   { key: "treasureAll", name: "伝説の収集家", desc: "宝物をすべて集める",       check: () => Object.keys(state.treasures).length >= TREASURES.length },
   { key: "req10",     name: "頼れる村",       desc: "依頼を10件届ける",         check: () => (state.stats.requests || 0) >= 10 },
+  { key: "weekly1",   name: "がんばり屋の村", desc: "週の勲章を手に入れる",     check: () => (state.stats.weeklyMedals || 0) >= 1 },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -1439,7 +1445,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -1741,12 +1747,98 @@ document.getElementById("tabbar").addEventListener("click", e => {
   window.scrollTo(0, 0);
 });
 // タブの赤い点（見てほしいものがあるとき）
+// =====================================================================
+//  週替わりのお題
+//  毎週月曜日（端末の時刻）に3つのお題が出ます。達成するとお礼がもらえ、
+//  3つ全部達成すると「週の勲章」（ずっと生産 +1%、旅立っても残る）。
+// =====================================================================
+const WEEKLY_MEDAL_BONUS = 0.01;
+// stat: 今の累計を返す関数。お題が出た時点の値（base）との差が進み具合になる
+// n: 難しさごとの目標（どれになるかは週ごとに決まる）
+const WEEKLY_TASKS = [
+  { key: "build",    text: n => "🔨 建物を " + n + " 建てる",       stat: () => state.stats.builds || 0,      n: [50, 100, 150] },
+  { key: "taps",     text: n => "👆 木や石を " + n + " 回タップ",   stat: () => state.stats.taps || 0,        n: [100, 200, 300] },
+  { key: "requests", text: n => "📜 依頼を " + n + " 件届ける",      stat: () => state.stats.requests || 0,    n: [3, 5, 8] },
+  { key: "exped",    text: n => "🎒 遠征から " + n + " 回帰ってくる", stat: () => state.stats.expeditions || 0, n: [2, 3, 5] },
+  { key: "events",   text: n => "✨ イベントに " + n + " 回参加",     stat: () => state.stats.events || 0,      n: [3, 5, 10] },
+  { key: "omikuji",  text: n => "🎴 おみくじを " + n + " 回引く",     stat: () => state.stats.omikuji || 0,     n: [2, 4, 6] },
+];
+// 今週の月曜日の日付（例："2026-12-21"）と、その週の番号
+function weekInfo() {
+  const d = new Date(Date.now());
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - (d.getDay() + 6) % 7); // 月曜日までもどす（getDay: 日=0, 月=1, …）
+  const key = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  return { key, num: Math.round(d.getTime() / 604800000) };
+}
+// 週が変わっていたら、新しいお題を3つ選ぶ（週の番号から決まるので、同じ週なら何度やっても同じ）
+function checkWeekly() {
+  const w = weekInfo();
+  if (state.weekly && state.weekly.week === w.key) return;
+  const pool = WEEKLY_TASKS.map((t, i) => ({ t, r: hash01(w.num * 13 + i) }));
+  pool.sort((a, b) => a.r - b.r);
+  state.weekly = {
+    week: w.key,
+    tasks: pool.slice(0, 3).map((x, i) => {
+      const level = Math.floor(hash01(w.num * 7 + i + 100) * 3); // 0〜2 の難しさ
+      return { key: x.t.key, n: x.t.n[level], base: x.t.stat(), claimed: false };
+    }),
+  };
+  if (gameStarted) addLog("📅 今週のお題が掲示された。（記録タブ）");
+  debugLog("週のお題", state.weekly);
+}
+function weeklyProgress(task) {
+  const def = WEEKLY_TASKS.find(t => t.key === task.key);
+  return Math.max(0, Math.min(task.n, def.stat() - task.base));
+}
+function weeklyClaimable() {
+  return !!state.weekly && state.weekly.tasks.some(t => !t.claimed && weeklyProgress(t) >= t.n);
+}
+// お礼：金貨（今の金貨の生産 30分ぶん、布で増える）＋ 30分間 生産×2
+function weeklyReward() { return Math.max(100, ratesPerSec().gold * 1800) * clothMult(); }
+function claimWeekly(i) {
+  const task = state.weekly && state.weekly.tasks[i];
+  if (!task || task.claimed || weeklyProgress(task) < task.n) return;
+  task.claimed = true;
+  const gold = weeklyReward();
+  state.res.gold += gold; earn("gold", gold);
+  addBoost(2, 30 * 60 * 1000);
+  addLog("📅 今週のお題を達成！ 金貨 +" + fmt(gold) + "・30分間 生産 ×2");
+  sfx("upgrade"); flash(); vibrate([20, 30, 20]);
+  if (state.weekly.tasks.every(t => t.claimed)) {
+    state.stats.weeklyMedals = (state.stats.weeklyMedals || 0) + 1;
+    addLog("🎖 今週のお題をぜんぶ達成！ 週の勲章をもらった（" + state.stats.weeklyMedals + "個目・ずっと生産 +1%）");
+    showBanner("🎖 週の勲章を手に入れた！");
+  }
+  render(); save();
+}
+function renderWeekly() {
+  checkWeekly();
+  const w = state.weekly;
+  const medals = state.stats.weeklyMedals || 0;
+  htmlOf("weekly").value = w.tasks.map((t, i) => {
+    const def = WEEKLY_TASKS.find(x => x.key === t.key);
+    const p = weeklyProgress(t);
+    const btn = t.claimed ? "✅ 達成ずみ"
+      : p >= t.n ? `<button data-weekly="${i}">お礼を受け取る</button>`
+      : p + " / " + t.n;
+    return `<div class="request"><div><b>${def.text(t.n)}</b></div>
+      <div class="bar"><div style="width:${Math.round(p / t.n * 100)}%"></div></div>
+      <div class="job-tools">${btn}</div></div>`;
+  }).join("") +
+  `<div class="item-desc">お礼：金貨（今の生産30分ぶん）＋30分間 生産×2<br>3つそろうと🎖週の勲章（ずっと +1%）。毎週月曜に新しいお題<br>🎖 勲章 ${medals}個（生産 +${medals}%）</div>`;
+}
+document.getElementById("weekly").addEventListener("click", e => {
+  const b = e.target.closest("button[data-weekly]");
+  if (b) claimWeekly(Number(b.dataset.weekly));
+});
+
 function renderDots() {
   const expReady = state.expedition && Date.now() >= state.expedition.end;
   const expIdle = !state.expedition && villagersFree() >= 2;
   const reqOk = state.requests.some(r => state.res[r.key] >= r.amount);
   document.getElementById("dot-people").classList.toggle("on", !!(expReady || expIdle || reqOk));
-  document.getElementById("dot-record").classList.toggle("on", canJourney());
+  document.getElementById("dot-record").classList.toggle("on", canJourney() || weeklyClaimable());
   // ブラウザのタブ名にも、遠征の帰還を表示
   document.title = (expReady ? "🎒 " : "") + "ちいさな村";
 }
@@ -2868,6 +2960,7 @@ function render() {
   renderExpedition();
   renderAchievements();
   renderLegacy();
+  renderWeekly();
 
   // ログ
   htmlOf("log").value = state.log.map(t => "<p>" + t + "</p>").join("");
@@ -2903,6 +2996,7 @@ document.getElementById("buildings").addEventListener("click", e => {
   const wasZero = state.built[b.key] === 0;
   if (boostActive()) state.stats.festivalBuilds = (state.stats.festivalBuilds || 0) + count;
   state.built[b.key] += count;
+  state.stats.builds = (state.stats.builds || 0) + count; // 週のお題用：建てた数の合計
   // ボタンの真ん中から紙吹雪（この後 render でボタンが作り直されるので、先に位置を測る）
   const r = btn.getBoundingClientRect();
   confetti(r.left + r.width / 2, r.top + r.height / 2, Math.min(18 + count * 2, 60), 90 + Math.min(count, 30) * 3);
@@ -3000,6 +3094,7 @@ function load() {
     Object.assign(s.heroes, saved.heroes);
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
+    s.weekly = saved.weekly || null;
     Object.assign(s.synergies, saved.synergies);
     s.nextRequestAt = saved.nextRequestAt || 0;
     // 万が一、数字が壊れていた（NaN や 無限大、保存で null になったもの）ら 0 に直す
