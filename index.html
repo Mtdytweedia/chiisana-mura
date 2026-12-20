@@ -250,6 +250,7 @@
   .guide details > summary { cursor: pointer; padding: 4px 0; }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; width: auto; margin: 0; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
+  .hearts { color: #d9534f; font-size: 12px; }
   .person-row { padding: 4px 0; border-bottom: 1px dashed #e3d9c6; font-size: 13px; }
   .jump button.jump-rec { background: #fbe9b0; box-shadow: 0 0 0 1px #e2b33c inset; }
   /* 説明をかくす（設定「カードを小さく」） */
@@ -403,6 +404,7 @@
     <div id="jobs" class="legacy"></div>
     <!-- 村人ひとりひとりの名前とひとこと（開いたままにできるよう、毎秒書きかわる欄とは分ける） -->
     <div id="greet" class="legacy"></div>
+    <div id="favor" class="legacy"></div>
     <details id="peopleBox" class="legacy fishbook">
       <summary id="peopleSum">👥 村のひとびと</summary>
       <div id="peopleList"></div>
@@ -588,7 +590,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "7.6"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "7.7"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -735,7 +737,10 @@ function newState() {
               land: "plains",       // 今の村がある土地の種類
               villageName: "",
               peopleSeed: 0,     // 村人の名前を決める種（0ならはじめて見たときに決める）
-              greetSlot: -1,     // あいさつ済みの時間帯（30分ごとに新しい村人が話しかけてくる）
+              greetSlot: -1,
+              favor: null,       // 村人のおねがい（例：{ p: 3, kind: "res", key: "wood", amount: 200 }）
+              favorAt: 0,        // 次のおねがいが出る時刻
+              bonds: {},         // 村人ごとのなかよし度（おねがいをかなえた回数）     // あいさつ済みの時間帯（30分ごとに新しい村人が話しかけてくる）
               monument: 0,
               daily: { last: "", streak: 0 },
               goods: { bread: 0, tools: 0, cloth: 0 },
@@ -2110,7 +2115,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2324,19 +2329,109 @@ function doGreet() {
   const b = document.querySelector("#greet button");
   if (b) { const r = b.getBoundingClientRect(); floatText(r.left + r.width / 2, r.top, "+" + lootText(gift, " ")); }
 }
+// ---------------------------------------------------------------------
+//  村人のおねがい（7.7）
+//  1時間に1回くらい、村人のだれかが小さなおねがいをします。
+//  ・資源を届けてほしい（今の生産の2分ぶん）→ 届けると5分ぶんのお礼
+//  ・建物を1つ建ててほしい → 建てたら木の10分ぶんのお礼
+//  かなえるたびに、その人との「なかよし度」が上がります（一覧に♥で表示）。
+// ---------------------------------------------------------------------
+const FAVOR_MIN = 60;            // かなえてから次のおねがいまで（分）
+const FAVOR_SKIP = ["castle", "guild", "cathedral"]; // 高すぎる建物はおねがいしない
+function bondOf(i) { return (state.bonds && state.bonds[i]) || 0; }
+function bondHearts(i) {
+  const n = bondOf(i);
+  if (!n) return "";
+  return " " + "♥".repeat(Math.min(n, 5)) + (n >= 5 ? "（親友）" : "");
+}
+// 新しいおねがいを作る（出せるものがなければ null）
+function makeFavor() {
+  const p = Math.floor(Math.random() * villagerTotal());
+  const rates = ratesPerSec();
+  if (Math.random() < 0.5) {
+    // 建物のおねがい：見つけたことのある建物からえらぶ
+    const list = BUILDINGS.filter(b => state.seen[b.key] && !FAVOR_SKIP.includes(b.key) && !b.land);
+    if (list.length) {
+      const b = list[Math.floor(Math.random() * list.length)];
+      return { p, kind: "build", key: b.key, target: (state.built[b.key] || 0) + 1 };
+    }
+  }
+  // 資源のおねがい：今ふえている資源からえらぶ
+  const keys = RESOURCES.map(r => r.key).filter(k => rates[k] > 0);
+  if (!keys.length) return null;
+  const key = keys[Math.floor(Math.random() * keys.length)];
+  return { p, kind: "res", key, amount: Math.max(20, Math.round(rates[key] * 120)) };
+}
+function favorReady() {
+  const f = state.favor;
+  if (!f) return false;
+  if (f.kind === "res") return state.res[f.key] >= f.amount;
+  return (state.built[f.key] || 0) >= f.target;
+}
+function favorText(f) {
+  if (f.kind === "res") return resName(f.key) + " を " + fmt(f.amount) + " 届けてほしい";
+  const b = BUILDINGS.find(x => x.key === f.key);
+  return "「" + b.name + "」をもう1つ建ててほしい（" + (state.built[f.key] || 0) + " / " + f.target + "）";
+}
+// 毎フレーム：時間が来たらおねがいを出す
+function checkFavor() {
+  if (state.favor || Date.now() < (state.favorAt || 0)) return;
+  if (!state.built.house) return; // 家が1軒もないうちは出さない
+  state.favor = makeFavor();
+  if (state.favor) addLog("🙏 " + personName(state.favor.p) + "からおねがい：" + favorText(state.favor));
+}
+function doFavor() {
+  const f = state.favor;
+  if (!f || !favorReady()) return;
+  const rates = ratesPerSec();
+  let gift;
+  if (f.kind === "res") {
+    state.res[f.key] -= f.amount;
+    gift = { [f.key]: Math.max(50, Math.round(Math.max(rates[f.key], 0) * 300)) };
+  } else {
+    gift = { wood: Math.max(100, Math.round(Math.max(rates.wood, 0) * 600)) };
+  }
+  for (const k in gift) { state.res[k] += gift[k]; earn(k, gift[k]); }
+  if (!state.bonds) state.bonds = {};
+  state.bonds[f.p] = bondOf(f.p) + 1;
+  const name = personName(f.p);
+  addLog("💝 " + name + "「ありがとう！」 お礼：" + lootText(gift, "・") + "（なかよし度 " + state.bonds[f.p] + "）");
+  state.favor = null;
+  state.favorAt = Date.now() + FAVOR_MIN * 60000;
+  sfx("coin"); vibrate([15, 20, 15]);
+  const b = document.querySelector("#favor button");
+  if (b) { const r = b.getBoundingClientRect(); floatText(r.left + r.width / 2, r.top, "💝 " + name); confetti(r.left + r.width / 2, r.top, 16, 90); }
+}
+function renderFavor() {
+  const f = state.favor;
+  if (!f) {
+    const left = Math.max(0, ((state.favorAt || 0) - Date.now()) / 1000);
+    htmlOf("favor").value = `<div class="item-desc">🙏 村人のおねがい：${state.built.house ? (left > 0 ? "次のおねがいまで " + coarseTime(left) : "まもなく") : "家を建てると、村人がおねがいをするようになります"}</div>`;
+    return;
+  }
+  const ready = favorReady();
+  htmlOf("favor").value = `
+    <div>🙏 <b>${personName(f.p)}</b>${bondHearts(f.p)} のおねがい</div>
+    <div class="item-desc">${favorText(f)}</div>
+    <button data-favor="1" class="${ready ? "recommend" : ""}" ${ready ? "" : "disabled"}>${ready ? (f.kind === "res" ? "💝 届ける" : "💝 建てたよ！と伝える") : "まだかなえられない"}</button>`;
+}
+document.getElementById("favor").addEventListener("click", e => {
+  if (e.target.closest("button[data-favor]")) { doFavor(); render(); }
+});
+
 function renderPeople() {
   const total = villagerTotal();
   const i = greetPerson();
   const done = state.greetSlot === greetSlotNow();
   htmlOf("greet").value = `
-    <div class="item-desc">💬 <b>${personName(i)}</b>（${personJobName(personJob(i))}）「${escapeHtml(personLine(i))}」</div>
+    <div class="item-desc">💬 <b>${personName(i)}</b>${bondHearts(i)}（${personJobName(personJob(i))}）「${escapeHtml(personLine(i))}」</div>
     <button data-greet="1" ${done ? "disabled" : ""}>${done ? "あいさつ済み（30分ごとに別の人が来ます）" : "👋 あいさつする（おすそわけがもらえる）"}</button>`;
   htmlOf("peopleSum").value = "👥 村のひとびと（" + total + "人）";
   if (!document.getElementById("peopleBox").open) return; // 閉じているときは一覧を作らない（軽くするため）
   const SHOW = 40; // 人数が多いときは、先頭の40人だけ表示
   const rows = [];
   for (let k = 0; k < Math.min(total, SHOW); k++) {
-    rows.push(`<div class="person-row"><b>${personName(k)}</b> <span class="item-desc">${personJobName(personJob(k))}</span><br><span class="item-desc">「${escapeHtml(personLine(k))}」</span></div>`);
+    rows.push(`<div class="person-row"><b>${personName(k)}</b><span class="hearts">${bondHearts(k)}</span> <span class="item-desc">${personJobName(personJob(k))}</span><br><span class="item-desc">「${escapeHtml(personLine(k))}」</span></div>`);
   }
   if (total > SHOW) rows.push(`<div class="item-desc">ほか ${total - SHOW}人がくらしています</div>`);
   htmlOf("peopleList").value = rows.join("");
@@ -4621,6 +4716,7 @@ function render() {
 
   renderJobs();
   renderPeople();
+  renderFavor();
   renderName();
   renderRequests();
   renderTrade();
@@ -4902,6 +4998,7 @@ setInterval(() => {
   else { advance(sec * SPEED); state.stats.playSec = (state.stats.playSec || 0) + sec; autoBuyTick(sec); }
   updateEvents();
   checkAchievements();
+  checkFavor();
   updateChatter();
   updateRequests();
   checkSeason();
