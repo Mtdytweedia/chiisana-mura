@@ -212,6 +212,9 @@
   .diary-date { font-weight: bold; color: #5a4630; }
   .diary-note { font-size: 12px; color: #6b5a40; }
   .ranch-view { font-size: 22px; letter-spacing: 2px; background: #e9f3d8; border-radius: 8px; padding: 4px 6px; margin-bottom: 4px; word-break: break-all; }
+  .inst-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+  .inst-row button { font-size: 18px; padding: 16px 4px; text-align: center; transition: transform 0.1s, background 0.1s; }
+  .inst-row button.lit { background: #ffd95a; transform: scale(1.06); }
   .jump { display: flex; gap: 4px; overflow-x: auto; margin: 8px 0 0; }
   .jump button { flex: 1 0 auto; font-size: 12px; padding: 6px 8px; background: #e8e0cf; border-radius: 16px; }
   /* 説明をかくす（設定「カードを小さく」） */
@@ -310,6 +313,9 @@
 
     <h2>🐾 牧場</h2>
     <div id="ranch" class="legacy"></div>
+
+    <h2>🎵 村の音楽会</h2>
+    <div id="concert" class="legacy"></div>
 
     <h2>おみくじ</h2>
     <div id="omikuji" class="legacy"></div>
@@ -454,7 +460,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "5.1"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "5.2"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -605,6 +611,7 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              concertAt: 0,       // 最後に音楽会を開いた時刻（転生しても残る）
               animals: {},        // 牧場の動物（例：{ hen: 3 }、転生でリセット）
               autoBuy: false,     // 村長におまかせ（ON/OFF）
               diary: null,        // 村の日記（転生しても残る）
@@ -723,6 +730,93 @@ function globalMult() {
 }
 
 // ある建物にかかる改良の倍率
+// ---------------------------------------------------------------------
+//  村の音楽会（ミニゲーム）
+//  楽器が光った順番をおぼえて、同じ順にタップします（3音から始まって最大8音）。
+//  4時間に1回開けます。まちがえたらおしまいで、それまでにできた長さでお礼がもらえます。
+// ---------------------------------------------------------------------
+const CONCERT_COOLDOWN_H = 4;
+const CONCERT_MAX = 8;
+const INSTRUMENTS = [
+  { name: "🥁 太鼓",   freq: 262, type: "triangle" },
+  { name: "🪕 リュート", freq: 330, type: "sine" },
+  { name: "🎺 ラッパ", freq: 392, type: "square" },
+  { name: "🔔 鈴",     freq: 523, type: "sine" },
+];
+let concert = null; // 演奏中だけ使う（保存しない）：{ seq: [...], pos, phase: "show" | "input" }
+function concertUnlocked() { return state.built.house >= 5; }
+function concertWait() { return Math.max(0, (state.concertAt || 0) + CONCERT_COOLDOWN_H * 3600 * 1000 - Date.now()) / 1000; }
+function concertReward(len) { return Math.max(50, ratesPerSec().gold * 60) * len * clothMult(); }
+// 楽器を光らせて音を出す
+function playInstrument(i) {
+  const btn = document.querySelector(`[data-inst="${i}"]`);
+  if (btn) { btn.classList.add("lit"); setTimeout(() => btn.classList.remove("lit"), 350); }
+  if (settings.sound) { try { if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)(); tone(INSTRUMENTS[i].freq, 0, 0.3, INSTRUMENTS[i].type, 0.1); } catch (e) {} }
+}
+function concertMsg(text) { const el = document.getElementById("concertMsg"); if (el) el.textContent = text; }
+// お手本を順番に見せる
+function showSequence() {
+  concert.phase = "show"; concert.pos = 0;
+  concertMsg("👀 よく見て…（" + concert.seq.length + "音）");
+  concert.seq.forEach((n, k) => setTimeout(() => playInstrument(n), 600 + k * 600));
+  setTimeout(() => { if (concert) { concert.phase = "input"; concertMsg("🎵 同じ順にタップ！"); } }, 600 + concert.seq.length * 600);
+}
+function startConcert() {
+  if (concert || !concertUnlocked() || concertWait() > 0) return;
+  state.concertAt = Date.now(); save(); // 始めた時点で4時間待ちに（やり直し防止）
+  concert = { seq: [0, 1, 2].map(() => Math.floor(Math.random() * 4)), pos: 0, phase: "show" };
+  htmlCache.concert = null; renderConcert(true);
+  showSequence();
+}
+function tapInstrument(i) {
+  if (!concert || concert.phase !== "input") return;
+  playInstrument(i);
+  if (concert.seq[concert.pos] !== i) return endConcert(concert.seq.length - 1); // まちがい
+  concert.pos++;
+  if (concert.pos < concert.seq.length) return;
+  // 1曲できた
+  if (concert.seq.length >= CONCERT_MAX) return endConcert(CONCERT_MAX);
+  concert.seq.push(Math.floor(Math.random() * 4));
+  concert.phase = "show";
+  concertMsg("👏 じょうず！ 次は" + concert.seq.length + "音");
+  setTimeout(() => { if (concert) showSequence(); }, 700);
+}
+// len = 最後までできた長さ（2以下なら0扱い）
+function endConcert(len) {
+  const done = len >= 3 ? len : 0;
+  concert = null;
+  state.stats.concertBest = Math.max(state.stats.concertBest || 0, done);
+  if (done > 0) {
+    const gold = concertReward(done);
+    state.res.gold += gold; earn("gold", gold);
+    let text = "🎵 音楽会で " + done + " 音の合奏ができた！ おひねり 🪙 " + fmt(gold);
+    if (done >= CONCERT_MAX) { addBoost(2, 30 * 60 * 1000); text += "・大かっさいで30分間 生産 ×2！"; showBanner("🎵 大かっさい！"); }
+    addLog(text); sfx("fanfare"); flash();
+  } else {
+    addLog("🎵 音楽会は、ちょっと音がそろわなかった。また今度。");
+  }
+  htmlCache.concert = null; render(); save();
+}
+function renderConcert(force) {
+  if (concert && !force) return; // 演奏中は書きかえない（ボタンの光が消えないように）
+  if (!concertUnlocked()) { htmlOf("concert").value = '<div class="item-desc">🔒 家を5軒建てると、音楽会が開けます</div>'; return; }
+  const best = state.stats.concertBest || 0;
+  if (concert) {
+    htmlOf("concert").value = `<div id="concertMsg" class="item-title"></div>
+      <div class="inst-row">${INSTRUMENTS.map((x, i) => `<button data-inst="${i}">${x.name}</button>`).join("")}</div>`;
+    return;
+  }
+  const wait = concertWait();
+  htmlOf("concert").value = `<div class="item-desc">楽器が光った順番に、同じようにタップしよう（3音〜${CONCERT_MAX}音）。できた長さでおひねり（金貨）がもらえ、${CONCERT_MAX}音までできると30分間 生産×2。</div>
+    ${wait > 0 ? `<div class="item-wait">次の音楽会まで あと ${timeText(wait)}</div>` : '<button id="concertBtn">🎵 音楽会をはじめる</button>'}
+    <div class="ach">いちばん長くできた合奏：${best}音</div>`;
+}
+document.getElementById("concert").addEventListener("click", e => {
+  if (e.target.closest("#concertBtn")) return startConcert();
+  const b = e.target.closest("button[data-inst]");
+  if (b) tapInstrument(Number(b.dataset.inst));
+});
+
 // ---------------------------------------------------------------------
 //  牧場の動物たち（畑を20建てると登場、旅立ちでリセット）
 //  食料と金貨で動物を飼うと、特産品を作ったり畑を手伝ったりしてくれます。
@@ -1491,6 +1585,7 @@ const ACHIEVEMENTS = [
   { key: "seasons4",  name: "四季の友",       desc: "春・夏・秋・冬の季節の依頼をすべて届ける", check: () => Object.keys(state.stats.seasonKinds || {}).length >= 4 },
   { key: "curio6",    name: "目利きの村",     desc: "珍品を6つ集める",          check: () => curioCount() >= 6 },
   { key: "ranch10",   name: "にぎやかな牧場", desc: "動物を合わせて10匹飼う",   check: () => Object.values(state.animals).reduce((a, b) => a + b, 0) >= 10 },
+  { key: "concert8",  name: "村の楽団",       desc: "音楽会で8音の合奏をやりとげる", check: () => (state.stats.concertBest || 0) >= 8 },
   { key: "req100",    name: "みんなの味方",   desc: "依頼を100件届ける",        check: () => (state.stats.requests || 0) >= 100 },
   { key: "researchAll", name: "賢者の村",     desc: "研究をすべて終える",       check: () => RESEARCH.every(r => hasResearch(r.key)) },
   { key: "rainbow",   name: "虹のふもと",     desc: "虹が出ているときにゲームを開いている", check: () => currentWeather().key === "rainbow" },
@@ -1579,7 +1674,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, weekly: state.weekly, concertAt: state.concertAt, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -3384,6 +3479,7 @@ function render() {
   renderAchievements();
   renderLegacy();
   renderWeekly();
+  renderConcert();
   renderCaravan();
   renderRanch();
   renderAutoBuy();
@@ -3528,6 +3624,7 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    s.concertAt = saved.concertAt || 0;
     Object.assign(s.animals, saved.animals);
     s.autoBuy = !!saved.autoBuy;
     s.diary = saved.diary || null;
