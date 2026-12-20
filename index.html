@@ -410,6 +410,10 @@
       <summary id="chronSum"><b>🏛 村の歩み（年表と今月のまとめ）</b></summary>
       <div id="chronicle"></div>
     </details>
+    <details id="paperBox" class="legacy" hidden>
+      <summary id="paperSum"><b>🗞 週刊 村の新聞</b></summary>
+      <div id="papers"></div>
+    </details>
     <details id="albumBox" class="legacy" hidden>
       <summary id="albumSum"><b>📸 村の記念アルバム</b></summary>
       <div id="album"></div>
@@ -554,7 +558,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "6.9"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "7.0"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -709,6 +713,8 @@ function newState() {
               heroes: {},
               omikujiAt: 0, lastOmikuji: "",
               weekly: null,
+              paperWeek: "",      // 新聞を最後に作った週（転生しても残る）
+              papers: [],         // とっておいた新聞（最大12号、転生しても残る）
               riddleAt: 0,        // 最後になぞかけに答えた時刻（転生しても残る）
               decor: {},          // 季節の飾り（転生しても残る）
               quest: null,        // 進行中の物語（例：{ key: "pup", step: 1, res: "food", amount: 300 }、転生しても続く）
@@ -2035,7 +2041,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2390,6 +2396,62 @@ document.getElementById("autoBuy").addEventListener("click", e => {
   addLog(state.autoBuy ? "🤖 村長に建設をまかせた。" : "🤖 建設は自分でやることにした。");
   render(); save();
 });
+
+// =====================================================================
+//  週刊 村の新聞
+//  週が変わって最初に開いたとき、先週1週間ぶんの日記と年表をまとめた新聞を出します。
+//  新聞は記録タブにとっておけます（最大12号）。
+// =====================================================================
+const PAPER_MAX = 12;
+function checkPaper() {
+  const w = weekInfo();
+  if (!state.paperWeek) { state.paperWeek = w.key; return; } // はじめての週は、来週から
+  if (state.paperWeek === w.key) return;
+  const from = state.paperWeek, to = w.key; // from 以上 to 未満の日付が先週ぶん
+  state.paperWeek = w.key;
+  const inWeek = d => d >= from && d < to;
+  const pages = (state.diary ? state.diary.pages : []).filter(p => inWeek(p.date));
+  if (!pages.length) return; // 先週まったく遊んでいなければ、新聞はお休み
+  const sum = k => pages.reduce((a, p) => a + (p[k] || 0), 0);
+  const ymd = t => { const d = new Date(t); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
+  const events = state.chronicle.filter(c => inWeek(ymd(c.t))).map(c => c.text);
+  const notes = pages.flatMap(p => p.notes);
+  const paper = {
+    no: (state.stats.papers || 0) + 1, from, days: pages.length,
+    headline: events[events.length - 1] || notes[0] || "おだやかな1週間。村は今日も元気です。",
+    builds: sum("builds"), taps: sum("taps"), requests: sum("requests"), exped: sum("exped"),
+    events: events.slice(-4), rank: RANKS[state.rankIndex].name,
+  };
+  state.stats.papers = paper.no;
+  state.papers.unshift(paper);
+  if (state.papers.length > PAPER_MAX) state.papers.pop();
+  addLog("🗞 週刊 村の新聞 第" + paper.no + "号がとどいた。（記録タブ）");
+  pendingPaper = paper; // おかえり画面などが出ていたら、それを閉じたあとに見せる
+  showPendingPaper();
+}
+let pendingPaper = null;
+function showPendingPaper() {
+  if (!pendingPaper || !document.getElementById("welcome").hidden) return;
+  document.getElementById("welcomeTitle").textContent = "🗞 週刊 村の新聞";
+  document.getElementById("welcomeBody").innerHTML = paperHtml(pendingPaper);
+  document.getElementById("welcome").hidden = false;
+  pendingPaper = null;
+}
+function paperHtml(p) {
+  const [, m, d] = p.from.split("-");
+  return `<div class="news"><div class="news-head">🗞 ${escapeHtml(state.villageName || "ちいさな村")} 週刊新聞　第${p.no}号（${Number(m)}/${Number(d)}の週）</div>
+    <div class="news-top">${p.headline}</div>
+    <div class="news-item">・この週は ${p.days}日 村をたずねた</div>
+    <div class="news-item">・建てた建物 ${p.builds}・タップ ${p.taps}回・依頼 ${p.requests}件・遠征 ${p.exped}回</div>
+    ${p.events.map(e => `<div class="news-item">・${e}</div>`).join("")}
+    <div class="news-item">・村の格は「${p.rank}」</div></div>`;
+}
+function renderPapers() {
+  document.getElementById("paperBox").hidden = !state.papers.length;
+  if (!state.papers.length) return;
+  htmlOf("paperSum").value = "<b>🗞 週刊 村の新聞（" + state.papers.length + "号）</b>";
+  htmlOf("papers").value = state.papers.map(paperHtml).join("");
+}
 
 // =====================================================================
 //  村の記念アルバム
@@ -2802,6 +2864,7 @@ function showIntro() {
 }
 document.getElementById("welcomeOk").addEventListener("click", () => {
   document.getElementById("welcome").hidden = true;
+  setTimeout(showPendingPaper, 300); // 新聞が届いていたら、次に見せる
   confetti(window.innerWidth / 2, window.innerHeight / 2, 30, 150);
 });
 
@@ -4295,6 +4358,8 @@ function render() {
   renderAchievements();
   renderLegacy();
   renderWeekly();
+  checkPaper();
+  renderPapers();
   renderRiddle();
   renderDecor();
   renderQuest();
@@ -4454,6 +4519,8 @@ function load() {
     s.omikujiAt = saved.omikujiAt || 0;
     s.lastOmikuji = saved.lastOmikuji || "";
     s.weekly = saved.weekly || null;
+    s.paperWeek = saved.paperWeek || "";
+    if (Array.isArray(saved.papers)) s.papers = saved.papers;
     s.riddleAt = saved.riddleAt || 0;
     Object.assign(s.decor, saved.decor);
     s.quest = saved.quest || null;
