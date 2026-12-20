@@ -613,7 +613,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "8.5"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "8.6"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -766,7 +766,8 @@ function newState() {
               bonds: {},
               play: { slot: "", n: 0, done: false }, // 季節のあそび（季節ごとに1回）
               playMemo: {},      // 季節のあそびの思い出（季節ごとに完成させた回数。旅立っても残る）
-              friendGiftDay: "", // 親友から贈り物をもらった日         // 村人ごとのなかよし度（おねがいをかなえた回数）     // あいさつ済みの時間帯（30分ごとに新しい村人が話しかけてくる）
+              friendGiftDay: "", // 親友から贈り物をもらった日
+              villagerBdayDay: "", // 村人の誕生日をお祝いした日（8.6）         // 村人ごとのなかよし度（おねがいをかなえた回数）     // あいさつ済みの時間帯（30分ごとに新しい村人が話しかけてくる）
               monument: 0,
               daily: { last: "", streak: 0 },
               goods: { bread: 0, tools: 0, cloth: 0 },
@@ -2149,7 +2150,7 @@ function journey(landKey) {
   const keep = {
     stats: state.stats, achievements: state.achievements, log: state.log, treasures: state.treasures, daily: state.daily,
     souvenirs: state.souvenirs, holidayGifts: state.holidayGifts, codex: state.codex, heroes: state.heroes,
-    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds, friendGiftDay: state.friendGiftDay, play: state.play, playMemo: state.playMemo,
+    omikujiAt: state.omikujiAt, lastOmikuji: state.lastOmikuji, album: state.album, birthdays: state.birthdays, papers: state.papers, paperWeek: state.paperWeek, riddleAt: state.riddleAt, decor: state.decor, quest: state.quest, questsDone: state.questsDone, weekly: state.weekly, fest: state.fest, talkAt: state.talkAt, chronicle: state.chronicle, concertAt: state.concertAt, pondAt: state.pondAt, fishbook: state.fishbook, curios: state.curios, diary: state.diary, autoBuy: state.autoBuy, peopleSeed: state.peopleSeed, greetSlot: state.greetSlot, bonds: state.bonds, friendGiftDay: state.friendGiftDay, villagerBdayDay: state.villagerBdayDay, play: state.play, playMemo: state.playMemo,
     villageName: state.villageName, land: landKey || "plains",
     legacy: { points: state.legacy.points + gain, journeys: state.legacy.journeys + 1 },
   };
@@ -2551,13 +2552,58 @@ document.getElementById("favor").addEventListener("click", e => {
   if (e.target.closest("button[data-friend]")) { takeFriendGift(); render(); }
 });
 
+// ---------------------------------------------------------------------
+//  村人の誕生日（8.6）
+//  村人にも誕生日があります（名前と同じく、種と何人目かで決まる）。
+//  今日が誕生日の村人がいたら、お祝いするとなかよし度 +1 とお礼がもらえます（1日1回）。
+// ---------------------------------------------------------------------
+// i 人目の村人の誕生日（1年の何日目か：0〜364）
+function personBday(i) { return Math.floor(hash01(peopleSeed() * 7 + i * 2654435) * 365); }
+function dayOfYear() {
+  const d = new Date(Date.now());
+  const start = new Date(d.getFullYear(), 0, 1);
+  return Math.min(364, Math.floor((d - start) / 86400000));
+}
+// 今日が誕生日の村人（いちばん前の1人。いなければ -1）
+function bdayPerson() {
+  const today = dayOfYear(), total = Math.min(villagerTotal(), 576);
+  for (let i = 0; i < total; i++) if (personBday(i) === today) return i;
+  return -1;
+}
+function bdayText(i) {
+  const d = new Date(new Date(Date.now()).getFullYear(), 0, 1 + personBday(i));
+  return (d.getMonth() + 1) + "月" + d.getDate() + "日";
+}
+function celebrateVillager() {
+  const i = bdayPerson();
+  if (i < 0 || state.villagerBdayDay === todayKey()) return;
+  state.villagerBdayDay = todayKey();
+  if (!state.bonds) state.bonds = {};
+  state.bonds[i] = bondOf(i) + 1;
+  const rates = ratesPerSec();
+  const gift = { food: Math.max(100, Math.round(Math.max(rates.food || 0, 0) * 600)) };
+  for (const k in gift) { state.res[k] += gift[k]; earn(k, gift[k]); }
+  addLog("🎂 " + personName(i) + "の誕生日をお祝いした！「ありがとう、ケーキ食べていって！」 " + lootText(gift, "・") + "（なかよし度 " + state.bonds[i] + "）");
+  if (state.bonds[i] === FRIEND_BOND) addLog("💞 " + personName(i) + "と親友になった！");
+  sfx("coin"); vibrate([15, 20, 15]);
+  const b = document.querySelector("#greet button[data-vbday]");
+  if (b) { const r = b.getBoundingClientRect(); confetti(r.left + r.width / 2, r.top, 24, 110); }
+}
+function villagerBdayHtml() {
+  const i = bdayPerson();
+  if (i < 0) return "";
+  if (state.villagerBdayDay === todayKey()) return `<div class="item-desc">🎂 今日は${personName(i)}の誕生日（お祝い済み）</div>`;
+  return `<div class="item-desc">🎂 今日は<b>${personName(i)}</b>${bondHearts(i)}の誕生日！</div>
+    <button data-vbday="1" class="recommend">🎉 お祝いする（なかよし度 +1）</button>`;
+}
+
 function renderPeople() {
   const total = villagerTotal();
   const i = greetPerson();
   const done = state.greetSlot === greetSlotNow();
   htmlOf("greet").value = `
     <div class="item-desc">💬 <b>${personName(i)}</b>${bondHearts(i)}（${personJobName(personJob(i))}）「${escapeHtml(personLine(i))}」</div>
-    <button data-greet="1" ${done ? "disabled" : ""}>${done ? "あいさつ済み（30分ごとに別の人が来ます）" : "👋 あいさつする（おすそわけがもらえる）"}</button>`;
+    <button data-greet="1" ${done ? "disabled" : ""}>${done ? "あいさつ済み（30分ごとに別の人が来ます）" : "👋 あいさつする（おすそわけがもらえる）"}</button>` + villagerBdayHtml();
   htmlOf("peopleSum").value = "👥 村のひとびと（" + total + "人）";
   if (!document.getElementById("peopleBox").open) return; // 閉じているときは一覧を作らない（軽くするため）
   const SHOW = 40; // 人数が多いときは、先頭の40人だけ表示
@@ -2571,7 +2617,7 @@ function renderPeople() {
     matched++;
     if (shown >= SHOW) continue;
     shown++;
-    rows.push(`<div class="person-row"><b>${personName(k)}</b><span class="hearts">${bondHearts(k)}</span> <span class="item-desc">${personJobName(personJob(k))}</span><br><span class="item-desc">「${escapeHtml(personLine(k))}」</span></div>`);
+    rows.push(`<div class="person-row"><b>${personName(k)}</b><span class="hearts">${bondHearts(k)}</span> <span class="item-desc">🎂${bdayText(k)}</span> <span class="item-desc">${personJobName(personJob(k))}</span><br><span class="item-desc">「${escapeHtml(personLine(k))}」</span></div>`);
   }
   if (matched > SHOW) rows.push(`<div class="item-desc">ほか ${matched - SHOW}人がくらしています</div>`);
   if (!matched) rows.push(`<div class="item-desc">この仕事の村人はいません</div>`);
@@ -2579,6 +2625,7 @@ function renderPeople() {
 }
 document.getElementById("greet").addEventListener("click", e => {
   if (e.target.closest("button[data-greet]")) { doGreet(); render(); }
+  if (e.target.closest("button[data-vbday]")) { celebrateVillager(); render(); }
 });
 document.getElementById("peopleBox").addEventListener("toggle", () => renderPeople());
 let peopleFilter = "all"; // 村人一覧の絞りこみ（"all" か 仕事のキー か "free"）
@@ -4396,8 +4443,9 @@ function todoItems() {
   // 村のひとびと（あいさつ・おねがい）
   if (state.built.house >= 1) {
     const fr = favorReady(), gr = state.greetSlot !== greetSlotNow(), fg = friendGiftReady();
-    items.push({ name: "👥 村のひとびと", goto: "greet", ready: fr || gr || fg,
-      text: fg ? "親友から贈り物" : fr ? "おねがいをかなえられる" : gr ? "あいさつできる" : state.favor ? "おねがいを受付中" : "あいさつ済み" });
+    const vb = state.villagerBdayDay !== todayKey() && bdayPerson() >= 0;
+    items.push({ name: "👥 村のひとびと", goto: "greet", ready: fr || gr || fg || vb,
+      text: vb ? "今日はだれかの誕生日" : fg ? "親友から贈り物" : fr ? "おねがいをかなえられる" : gr ? "あいさつできる" : state.favor ? "おねがいを受付中" : "あいさつ済み" });
   }
   if (Object.keys(state.heroes).length) {
     const w = talkWait();
