@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<!-- スマホで見やすくするための設定（画面幅に合わせ、勝手に拡大しない） -->
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>ちいさな村</title>
+<style>
+  /* ===== 見た目の設定（CSS） ===== */
+  body {
+    margin: 0;
+    font-family: "Hiragino Sans", "Noto Sans JP", sans-serif;
+    background: #f5f1e8;     /* 背景色：生成り色 */
+    color: #3b3226;          /* 文字色：こげ茶 */
+    -webkit-tap-highlight-color: transparent; /* タップ時の青い枠を消す */
+  }
+  main { max-width: 480px; margin: 0 auto; padding: 12px 12px 40px; }
+  h1 { font-size: 20px; margin: 4px 0; }
+  .rank { font-size: 13px; color: #8a7a62; }
+
+  /* 資源の表示欄 */
+  .resources {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px;
+    background: #fff; border-radius: 10px; padding: 10px; margin: 10px 0;
+  }
+  .res-name { font-size: 13px; color: #8a7a62; }
+  .res-value { font-size: 20px; font-weight: bold; }
+  .res-rate { font-size: 12px; color: #6b8e4e; }
+
+  /* ボタン共通 */
+  button {
+    font: inherit; border: none; border-radius: 10px;
+    padding: 12px; width: 100%; text-align: left; cursor: pointer;
+    background: #fff; color: inherit; margin-bottom: 6px;
+  }
+  button:active { transform: scale(0.98); }
+  button:disabled { opacity: 0.45; }   /* 買えないときは薄く表示 */
+  .tap-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .tap-row button { background: #6b8e4e; color: #fff; text-align: center; font-weight: bold; }
+  .item-title { font-weight: bold; }
+  .item-desc { font-size: 12px; color: #8a7a62; }
+  .item-cost { font-size: 13px; }
+  .count { float: right; font-weight: bold; }
+
+  h2 { font-size: 15px; margin: 16px 0 6px; border-bottom: 1px solid #d8cfbd; }
+
+  /* できごとログ */
+  #log { background: #fff; border-radius: 10px; padding: 8px 10px; font-size: 13px; min-height: 60px; }
+  #log p { margin: 3px 0; }
+  #log p:first-child { font-weight: bold; }  /* 一番新しいできごとを太字に */
+
+  .small-btn { font-size: 12px; padding: 8px; text-align: center; background: #e8e0cf; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🏡 ちいさな村</h1>
+  <div class="rank" id="rank"></div>
+
+  <!-- 資源の数はJavaScriptがここに書き込みます -->
+  <div class="resources" id="resources"></div>
+
+  <!-- タップで集めるボタン -->
+  <div class="tap-row">
+    <button id="tapWood">🪓 木を切る</button>
+    <button id="tapStone">⛏ 石を掘る</button>
+  </div>
+
+  <h2>建物</h2>
+  <div id="buildings"></div>
+
+  <h2>改良（1回だけ買える）</h2>
+  <div id="upgrades"></div>
+
+  <h2>できごと</h2>
+  <div id="log"></div>
+
+  <h2>設定</h2>
+  <button class="small-btn" id="resetBtn">最初からやり直す</button>
+</main>
+
+<script>
+// =====================================================================
+//  ちいさな村 ― テキスト放置ゲーム
+//  ・木と石を集めて建物を建てると、自動で資源が増えていきます。
+//  ・アプリを閉じている間も（最大12時間ぶん）村は成長します。
+//  ・データはスマホのブラウザ内（localStorage）に自動保存されます。
+// =====================================================================
+
+// ----- デバッグ用の設定 -----
+// DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
+// SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
+const DEBUG = false;
+const SPEED = 1;
+function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
+
+const SAVE_KEY = "chiisana-mura-save-v1"; // 保存データの名前
+const OFFLINE_MAX_SEC = 12 * 60 * 60;     // 留守中に進む時間の上限（12時間）
+
+// ----- 資源の種類 -----
+// key はプログラム内での名前、name は画面に出す名前です。
+const RESOURCES = [
+  { key: "wood",  name: "🪵 木" },
+  { key: "stone", name: "🪨 石" },
+  { key: "food",  name: "🌾 食料" },
+  { key: "gold",  name: "🪙 金貨" },
+];
+
+// ----- 建物の一覧 -----
+// cost: 1つ目の値段。買うたびに growth 倍ずつ高くなります。
+// produce: 1つあたり、1秒ごとに増える資源の量。
+// unlock: この条件を満たすと建物が表示されます（最初から出すなら null）。
+const BUILDINGS = [
+  { key: "lumber", name: "きこり小屋", desc: "木を自動で集める",
+    cost: { wood: 10 }, growth: 1.15, produce: { wood: 0.5 }, unlock: null },
+  { key: "quarry", name: "石切り場", desc: "石を自動で掘る",
+    cost: { wood: 30 }, growth: 1.15, produce: { stone: 0.4 }, unlock: { wood: 20 } },
+  { key: "farm", name: "畑", desc: "食料を育てる",
+    cost: { wood: 40, stone: 20 }, growth: 1.17, produce: { food: 0.5 }, unlock: { stone: 10 } },
+  { key: "house", name: "家", desc: "村人が増え、全体の生産が +10%",
+    cost: { wood: 80, stone: 50, food: 30 }, growth: 1.25, produce: {}, unlock: { food: 15 } },
+  { key: "market", name: "市場", desc: "食料を売って金貨を得る（食料 -1/秒、金貨 +0.5/秒）",
+    cost: { wood: 300, stone: 200 }, growth: 1.2, produce: { food: -1, gold: 0.5 }, unlock: { food: 100 } },
+  { key: "mine", name: "鉱山", desc: "石と金貨をたくさん掘り出す",
+    cost: { stone: 1000, gold: 100 }, growth: 1.2, produce: { stone: 4, gold: 0.5 }, unlock: { gold: 30 } },
+  { key: "sawmill", name: "製材所", desc: "木を大量に生産",
+    cost: { wood: 3000, gold: 300 }, growth: 1.2, produce: { wood: 15 }, unlock: { gold: 150 } },
+  { key: "castle", name: "お城", desc: "村の象徴。全体の生産が 2倍",
+    cost: { wood: 50000, stone: 50000, gold: 5000 }, growth: 3, produce: {}, unlock: { gold: 2000 } },
+];
+
+// ----- 改良（1回だけ買える強化） -----
+// effect: 効果の種類。"tap"=タップの量を倍、"building"=特定の建物の生産を倍
+const UPGRADES = [
+  { key: "axe1", name: "石の斧", desc: "タップで集まる量 ×2",
+    cost: { wood: 50 }, effect: { type: "tap", mult: 2 }, unlock: { wood: 30 } },
+  { key: "saw1", name: "のこぎり", desc: "きこり小屋の生産 ×2",
+    cost: { wood: 200, stone: 50 }, effect: { type: "building", target: "lumber", mult: 2 }, unlock: { lumber: 5 } },
+  { key: "pick1", name: "つるはし", desc: "石切り場の生産 ×2",
+    cost: { wood: 300, stone: 150 }, effect: { type: "building", target: "quarry", mult: 2 }, unlock: { quarry: 5 } },
+  { key: "plow", name: "すき", desc: "畑の生産 ×2",
+    cost: { wood: 400, stone: 300 }, effect: { type: "building", target: "farm", mult: 2 }, unlock: { farm: 5 } },
+  { key: "axe2", name: "鉄の斧", desc: "タップで集まる量 ×5",
+    cost: { stone: 500, gold: 20 }, effect: { type: "tap", mult: 5 }, unlock: { gold: 10 } },
+  { key: "road", name: "石畳の道", desc: "市場の生産 ×2",
+    cost: { stone: 2000, gold: 200 }, effect: { type: "building", target: "market", mult: 2 }, unlock: { market: 5 } },
+  { key: "saw2", name: "大のこぎり", desc: "きこり小屋と製材所の生産 ×3",
+    cost: { wood: 20000, gold: 1000 }, effect: { type: "building", target: ["lumber", "sawmill"], mult: 3 }, unlock: { sawmill: 3 } },
+];
+
+// ----- 村の格（建物の合計数で上がる） -----
+const RANKS = [
+  { need: 0,   name: "野営地" },
+  { need: 5,   name: "集落" },
+  { need: 20,  name: "小さな村" },
+  { need: 50,  name: "村" },
+  { need: 100, name: "町" },
+  { need: 200, name: "城下町" },
+];
+
+// =====================================================================
+//  ゲームの状態（セーブされるデータ）
+// =====================================================================
+function newState() {
+  const s = { res: {}, built: {}, upgrades: {}, seen: {}, lastTime: Date.now(), rankIndex: 0, log: [] };
+  RESOURCES.forEach(r => s.res[r.key] = 0);
+  BUILDINGS.forEach(b => s.built[b.key] = 0);
+  return s;
+}
+let state = newState();
+
+// =====================================================================
+//  計算のための関数
+// =====================================================================
+
+// 数字を読みやすく（1234 → 1,234、12345678 → 1234.5万 のように）
+function fmt(n) {
+  if (n < 0) return "-" + fmt(-n);
+  if (n < 1000) return (Math.floor(n * 10) / 10).toLocaleString();
+  const units = [[1e16, "京"], [1e12, "兆"], [1e8, "億"], [1e4, "万"]];
+  for (const [v, u] of units) {
+    if (n >= v) return (n / v).toFixed(2) + u;
+  }
+  return Math.floor(n).toLocaleString();
+}
+
+// 建物の今の値段（買った数だけ高くなる）
+function buildingCost(b) {
+  const owned = state.built[b.key];
+  const cost = {};
+  for (const k in b.cost) cost[k] = Math.ceil(b.cost[k] * Math.pow(b.growth, owned));
+  return cost;
+}
+
+// 値段を払えるかどうか
+function canAfford(cost) {
+  return Object.keys(cost).every(k => state.res[k] >= cost[k]);
+}
+
+// 値段を払う
+function pay(cost) {
+  for (const k in cost) state.res[k] -= cost[k];
+}
+
+// 値段を文章にする（例：「🪵 木 10 / 🪨 石 5」）
+function costText(cost) {
+  return Object.keys(cost).map(k => {
+    const r = RESOURCES.find(x => x.key === k);
+    return r.name + " " + fmt(cost[k]);
+  }).join(" / ");
+}
+
+// 全体にかかる倍率（家とお城の効果）
+function globalMult() {
+  let m = 1 + 0.1 * state.built.house;   // 家1軒につき +10%
+  m *= Math.pow(2, state.built.castle);  // お城1つにつき 2倍
+  return m;
+}
+
+// ある建物にかかる改良の倍率
+function buildingMult(key) {
+  let m = 1;
+  UPGRADES.forEach(u => {
+    if (!state.upgrades[u.key] || u.effect.type !== "building") return;
+    const targets = [].concat(u.effect.target); // 1つでも配列でも扱えるようにする
+    if (targets.includes(key)) m *= u.effect.mult;
+  });
+  return m;
+}
+
+// タップ1回で集まる量
+function tapAmount() {
+  let m = 1;
+  UPGRADES.forEach(u => {
+    if (state.upgrades[u.key] && u.effect.type === "tap") m *= u.effect.mult;
+  });
+  return m * globalMult();
+}
+
+// 1秒あたりの資源の増え方をまとめて計算
+function ratesPerSec() {
+  const rates = {};
+  RESOURCES.forEach(r => rates[r.key] = 0);
+  const g = globalMult();
+  BUILDINGS.forEach(b => {
+    const n = state.built[b.key];
+    if (n === 0) return;
+    for (const k in b.produce) {
+      const amount = b.produce[k] * n;
+      // 増える量には倍率をかけ、減る量（市場の食料消費）にはかけない
+      rates[k] += amount > 0 ? amount * buildingMult(b.key) * g : amount;
+    }
+  });
+  return rates;
+}
+
+// 条件（unlock）を満たしているか。資源の量か建物の数で判定します。
+function isUnlocked(cond) {
+  if (!cond) return true;
+  return Object.keys(cond).every(k =>
+    (state.res[k] ?? 0) >= cond[k] || (state.built[k] ?? 0) >= cond[k]
+  );
+}
+
+// =====================================================================
+//  時間を進める
+// =====================================================================
+function advance(sec) {
+  const rates = ratesPerSec();
+  // 市場の食料が足りない場合は、食料の量に合わせて市場の働きを弱める
+  let marketRatio = 1;
+  const marketFoodUse = state.built.market * 1; // 市場は1軒あたり食料 1/秒
+  if (marketFoodUse > 0) {
+    const foodAvailable = state.res.food + (rates.food + marketFoodUse) * sec;
+    marketRatio = Math.max(0, Math.min(1, foodAvailable / (marketFoodUse * sec)));
+  }
+  for (const k in rates) {
+    let r = rates[k];
+    if (marketRatio < 1 && state.built.market > 0) {
+      // 市場の分だけ差し引いて計算し直す
+      const mk = BUILDINGS.find(b => b.key === "market");
+      const full = (mk.produce[k] || 0) * state.built.market *
+        ((mk.produce[k] || 0) > 0 ? buildingMult("market") * globalMult() : 1);
+      r = r - full + full * marketRatio;
+    }
+    state.res[k] = Math.max(0, state.res[k] + r * sec);
+  }
+}
+
+// =====================================================================
+//  できごとログ
+// =====================================================================
+function addLog(text) {
+  state.log.unshift(text);              // 先頭に追加（新しいものが上）
+  if (state.log.length > 30) state.log.pop(); // 30件を超えたら古いものを消す
+  debugLog("ログ:", text);
+}
+
+// 初めて見えるようになった建物・改良を知らせる
+function checkNewThings() {
+  BUILDINGS.concat(UPGRADES).forEach(item => {
+    if (!state.seen[item.key] && isUnlocked(item.unlock)) {
+      state.seen[item.key] = true;
+      if (item.unlock) addLog("✨ 新しく「" + item.name + "」が作れるようになった。");
+    }
+  });
+  // 村の格が上がったか
+  const total = Object.values(state.built).reduce((a, b) => a + b, 0);
+  let idx = 0;
+  RANKS.forEach((r, i) => { if (total >= r.need) idx = i; });
+  if (idx > state.rankIndex) {
+    state.rankIndex = idx;
+    addLog("🎉 村が「" + RANKS[idx].name + "」に成長した！");
+  }
+}
+
+// =====================================================================
+//  画面の表示
+// =====================================================================
+function render() {
+  const rates = ratesPerSec();
+  const total = Object.values(state.built).reduce((a, b) => a + b, 0);
+
+  document.getElementById("rank").textContent =
+    "村の格：" + RANKS[state.rankIndex].name + "（建物 " + total + "）";
+
+  // 資源（まだ一度も手に入れていない金貨などは隠す）
+  document.getElementById("resources").innerHTML = RESOURCES
+    .filter(r => r.key === "wood" || r.key === "stone" || state.res[r.key] > 0 || rates[r.key] !== 0)
+    .map(r => `
+      <div>
+        <div class="res-name">${r.name}</div>
+        <div class="res-value">${fmt(state.res[r.key])}</div>
+        <div class="res-rate">${rates[r.key] >= 0 ? "+" : ""}${fmt(rates[r.key])} /秒</div>
+      </div>`).join("");
+
+  // タップボタンに量を表示
+  document.getElementById("tapWood").textContent = "🪓 木を切る (+" + fmt(tapAmount()) + ")";
+  document.getElementById("tapStone").textContent = "⛏ 石を掘る (+" + fmt(tapAmount()) + ")";
+
+  // 建物のボタン（見えるものだけ）
+  document.getElementById("buildings").innerHTML = BUILDINGS
+    .filter(b => state.seen[b.key])
+    .map(b => {
+      const cost = buildingCost(b);
+      return `
+        <button data-build="${b.key}" ${canAfford(cost) ? "" : "disabled"}>
+          <span class="count">${state.built[b.key]}</span>
+          <div class="item-title">${b.name}</div>
+          <div class="item-desc">${b.desc}</div>
+          <div class="item-cost">${costText(cost)}</div>
+        </button>`;
+    }).join("");
+
+  // 改良のボタン（見えていて、まだ買っていないものだけ）
+  const ups = UPGRADES.filter(u => state.seen[u.key] && !state.upgrades[u.key]);
+  document.getElementById("upgrades").innerHTML = ups.length === 0
+    ? '<div class="item-desc">今はありません</div>'
+    : ups.map(u => `
+        <button data-upgrade="${u.key}" ${canAfford(u.cost) ? "" : "disabled"}>
+          <div class="item-title">${u.name}</div>
+          <div class="item-desc">${u.desc}</div>
+          <div class="item-cost">${costText(u.cost)}</div>
+        </button>`).join("");
+
+  // ログ
+  document.getElementById("log").innerHTML = state.log.map(t => "<p>" + t + "</p>").join("");
+}
+
+// =====================================================================
+//  ボタンを押したときの動き
+// =====================================================================
+document.getElementById("tapWood").addEventListener("click", () => {
+  state.res.wood += tapAmount();
+  checkNewThings(); render();
+});
+document.getElementById("tapStone").addEventListener("click", () => {
+  state.res.stone += tapAmount();
+  checkNewThings(); render();
+});
+
+// 建物ボタン：一覧の入れ物にまとめてクリックを設定（ボタンは毎回作り直されるため）
+document.getElementById("buildings").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-build]");
+  if (!btn) return;
+  const b = BUILDINGS.find(x => x.key === btn.dataset.build);
+  const cost = buildingCost(b);
+  if (!canAfford(cost)) return;
+  pay(cost);
+  state.built[b.key]++;
+  if (state.built[b.key] === 1) addLog("🔨 はじめての「" + b.name + "」が建った。");
+  debugLog("建設:", b.key, state.built[b.key]);
+  checkNewThings(); render(); save();
+});
+
+document.getElementById("upgrades").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-upgrade]");
+  if (!btn) return;
+  const u = UPGRADES.find(x => x.key === btn.dataset.upgrade);
+  if (!canAfford(u.cost)) return;
+  pay(u.cost);
+  state.upgrades[u.key] = true;
+  addLog("🔧 「" + u.name + "」を手に入れた。" + u.desc);
+  checkNewThings(); render(); save();
+});
+
+// やり直しボタン：誤操作を防ぐため、3秒以内に2回押すとリセット
+let resetArmed = false;
+document.getElementById("resetBtn").addEventListener("click", e => {
+  if (!resetArmed) {
+    resetArmed = true;
+    e.target.textContent = "本当にやり直す？もう一度押すとリセット";
+    setTimeout(() => { resetArmed = false; e.target.textContent = "最初からやり直す"; }, 3000);
+    return;
+  }
+  localStorage.removeItem(SAVE_KEY);
+  state = newState();
+  resetArmed = false;
+  e.target.textContent = "最初からやり直す";
+  start();
+});
+
+// =====================================================================
+//  セーブとロード
+// =====================================================================
+function save() {
+  state.lastTime = Date.now();
+  localStorage.setItem(SAVE_KEY, JSON.stringify(state));
+  debugLog("セーブしました");
+}
+
+function load() {
+  const text = localStorage.getItem(SAVE_KEY);
+  if (!text) return false;
+  try {
+    const saved = JSON.parse(text);
+    // 新しく追加した資源や建物があっても壊れないよう、初期状態に上書きする形で読み込む
+    const s = newState();
+    Object.assign(s.res, saved.res);
+    Object.assign(s.built, saved.built);
+    Object.assign(s.upgrades, saved.upgrades);
+    Object.assign(s.seen, saved.seen);
+    s.lastTime = saved.lastTime || Date.now();
+    s.rankIndex = saved.rankIndex || 0;
+    s.log = saved.log || [];
+    state = s;
+    return true;
+  } catch (err) {
+    console.error("セーブデータの読み込みに失敗しました", err);
+    return false;
+  }
+}
+
+// 留守の間に進んだ分をまとめて加える
+function applyOffline() {
+  const sec = Math.min((Date.now() - state.lastTime) / 1000, OFFLINE_MAX_SEC) * SPEED;
+  if (sec < 10) return; // 10秒未満なら何もしない
+  const before = { ...state.res };
+  advance(sec);
+  const gained = RESOURCES
+    .map(r => ({ r, d: state.res[r.key] - before[r.key] }))
+    .filter(x => x.d >= 1)
+    .map(x => x.r.name + " +" + fmt(x.d)).join("、");
+  const min = Math.floor(sec / 60);
+  const timeText = min >= 60 ? Math.floor(min / 60) + "時間" + (min % 60) + "分" : min + "分";
+  if (gained) addLog("🌙 留守の " + timeText + " の間に：" + gained);
+  debugLog("オフライン進行:", sec, "秒");
+}
+
+// =====================================================================
+//  ゲーム開始とメインループ
+// =====================================================================
+function start() {
+  if (!load()) addLog("🌱 森のはずれに小さな野営地をつくった。まずは木を切ろう。");
+  applyOffline();
+  checkNewThings();
+  render();
+  save();
+}
+
+let lastTick = Date.now();
+// 0.2秒ごとに時間を進めて画面を更新
+setInterval(() => {
+  const now = Date.now();
+  const sec = (now - lastTick) / 1000;
+  lastTick = now;
+  // スマホがスリープしていた等で大きく時間が空いたときは、留守扱いで処理
+  if (sec > 10) { state.lastTime = now - sec * 1000; applyOffline(); }
+  else advance(sec * SPEED);
+  checkNewThings();
+  render();
+}, 200);
+
+setInterval(save, 5000); // 5秒ごとに自動セーブ
+// アプリを切り替えたり閉じたりするときにもセーブ
+document.addEventListener("visibilitychange", () => { if (document.hidden) save(); });
+
+start();
+</script>
+</body>
+</html>
