@@ -365,6 +365,14 @@
   <section class="tab" id="tab-people" hidden>
     <!-- 並び順：やることリスト → 時間で進むもの（遠征・依頼・釣り池・仲間・音楽会・おみくじ）→ ときどき見るもの（仕事・牧場） -->
     <!-- やることリスト：時間で進むものの状態をまとめて表示。タップでその欄へ -->
+    <!-- 村人タブも長くなったので「ひとっとび」をつける（8.1） -->
+    <div class="jump" id="jumpPeople">
+      <button data-jump="p-exp">🎒 遠征</button>
+      <button data-jump="p-req">📮 依頼</button>
+      <button data-jump="p-hero">🤝 仲間</button>
+      <button data-jump="p-jobs">👥 村人</button>
+      <button data-jump="p-ranch">🐾 牧場</button>
+    </div>
     <h2>📋 やることリスト</h2>
     <div id="todo" class="legacy"></div>
 
@@ -592,7 +600,7 @@
 // ----- デバッグ用の設定 -----
 // DEBUG を true にすると、ブラウザの開発者ツール（コンソール）に動作の記録が出ます。
 // SPEED を 10 などにすると、時間が10倍速で進みます（テスト用。普段は 1）。
-const VERSION = "8.0"; // ゲームのバージョン（設定欄に表示）
+const VERSION = "8.1"; // ゲームのバージョン（設定欄に表示）
 const DEBUG = false;
 const SPEED = 1;
 function debugLog(...args) { if (DEBUG) console.log("[村]", ...args); }
@@ -1789,6 +1797,10 @@ document.getElementById("compactBtn").addEventListener("click", () => {
   settings.compact = !settings.compact; saveSettings(); renderSettings();
 });
 // ひとっとび：上の固定欄に隠れないよう、その高さぶん上にずらしてスクロール
+document.getElementById("jumpPeople").addEventListener("click", e => {
+  const b = e.target.closest("button[data-jump]");
+  if (b) scrollToHeading(b.dataset.jump);
+});
 document.getElementById("jumpNav").addEventListener("click", e => {
   const b = e.target.closest("button[data-jump]");
   if (!b) return;
